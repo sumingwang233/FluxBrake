@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>FluxBrake</AssemblyName>
+    <RootNamespace>FluxBrake</RootNamespace>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <Product>FluxBrake</Product>
+    <Company>FluxBrake Contributors</Company>
+    <Authors>FluxBrake Contributors</Authors>
+    <Description>Fast, low-CPU Windows batch video transcoder powered by NVIDIA NVEncC and remote macOS Apple Silicon (VideoToolbox) offloading.</Description>
+    <RepositoryUrl>https://github.com/sumingwang233/FluxBrake</RepositoryUrl>
+    <ApplicationIcon>Assets\fluxbrake.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\fluxbrake.ico" />
+    <Resource Include="Assets\logo-128.png" />
+  </ItemGroup>
+</Project>

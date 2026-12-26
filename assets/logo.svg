@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#080C15"/>
+    </linearGradient>
+    <radialGradient id="glowTL" cx="25%" cy="23%" r="60%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBR" cx="79%" cy="79%" r="58%">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.65"/>
+      <stop offset="48%" stop-color="#64748B" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.68"/>
+    </linearGradient>
+    <linearGradient id="stemGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#0F766E" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="emeraldRibbon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6EE7B7"/>
+      <stop offset="46%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="cyanRibbon" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0369A1"/>
+      <stop offset="48%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+    <linearGradient id="brakeBar" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="48%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.48"/>
+    </filter>
+    <filter id="neonGlow" x="-40%" y="-20%" width="180%" height="140%">
+      <feGaussianBlur stdDeviation="10" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="tileClip">
+      <rect x="20" y="20" width="472" height="472" rx="112"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#tileClip)">
+    <!-- Obsidian Squircle Tile -->
+    <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#bgGrad)"/>
+    <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#glowTL)"/>
+    <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#glowBR)"/>
+    <rect x="23" y="23" width="466" height="466" rx="109" fill="none" stroke="url(#rimGrad)" stroke-width="6"/>
+
+    <!-- Subtle cinema frame ticks -->
+    <g fill="#64748B" fill-opacity="0.34">
+      <rect x="54" y="138" width="14" height="32" rx="5"/>
+      <rect x="54" y="202" width="14" height="32" rx="5"/>
+      <rect x="54" y="278" width="14" height="32" rx="5"/>
+      <rect x="54" y="342" width="14" height="32" rx="5"/>
+      <rect x="444" y="138" width="14" height="32" rx="5"/>
+      <rect x="444" y="202" width="14" height="32" rx="5"/>
+      <rect x="444" y="278" width="14" height="32" rx="5"/>
+      <rect x="444" y="342" width="14" height="32" rx="5"/>
+    </g>
+
+    <!-- Recessed play-frame triangle -->
+    <path d="M 132 162 L 318 256 L 132 350 Z" fill="#0F172A" fill-opacity="0.58"/>
+
+    <!-- Interlocking Flux play ribbons -->
+    <g filter="url(#softShadow)">
+      <!-- Left vertical stem -->
+      <line x1="138" y1="154" x2="138" y2="358" stroke="url(#stemGrad)" stroke-width="44" stroke-linecap="round"/>
+      <!-- Lower cyan ribbon (VideoToolbox / remote stream flow) -->
+      <line x1="138" y1="358" x2="316" y2="256" stroke="url(#cyanRibbon)" stroke-width="62" stroke-linecap="round"/>
+      <line x1="142" y1="350" x2="308" y2="255" stroke="#E0F2FE" stroke-opacity="0.32" stroke-width="14" stroke-linecap="round"/>
+      <!-- Upper emerald ribbon (NVIDIA NVENC acceleration) -->
+      <line x1="138" y1="154" x2="316" y2="256" stroke="url(#emeraldRibbon)" stroke-width="62" stroke-linecap="round"/>
+      <line x1="144" y1="146" x2="308" y2="240" stroke="#ECFDF5" stroke-opacity="0.38" stroke-width="12" stroke-linecap="round"/>
+    </g>
+
+    <!-- Vertical luminous Brake bar -->
+    <rect x="366" y="136" width="38" height="240" rx="19" fill="url(#brakeBar)" filter="url(#neonGlow)"/>
+    <rect x="374" y="148" width="9" height="216" rx="4.5" fill="#FFFFFF" fill-opacity="0.48"/>
+  </g>
+</svg>

@@ -1,0 +1,23 @@
+# .NET build artifacts
+bin/
+obj/
+build/
+dist/
+*.user
+*.suo
+.vs/
+
+# Packaged binaries & archives
+*.exe
+*.dll
+*.msi
+*.zip
+*.7z
+
+# Runtime local configs & test sandboxes
+config.json
+portable.mode
+_selftest/
+_install_test/
+_portable_test/
+*.log
