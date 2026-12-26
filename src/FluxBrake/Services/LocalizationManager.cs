@@ -11,7 +11,7 @@ public static class LocalizationManager
     private static readonly Dictionary<string, string> ZhCn = new(StringComparer.Ordinal)
     {
         // Window & Header
-        ["LocWindowTitle"] = "FluxBrake - GPU 批量视频转码",
+        ["LocWindowTitle"] = "FluxBrake",
         ["LocExecLocal"] = "本机 NVIDIA",
         ["LocExecMac"] = "远程 Mac",
         ["LocExecDual"] = "双机并行",
@@ -143,7 +143,22 @@ public static class LocalizationManager
         ["LocBtnOpenConfigDir"] = "打开配置目录",
         ["LocConfigLabelPortable"] = "便携模式：config.json（程序同级目录）",
         ["LocConfigLabelInstalled"] = @"安装模式：%APPDATA%\FluxBrake\config.json",
-        ["LocPrivacyNote"] = "实时编码输出仅保存在内存中，不会向硬盘写入编码历史日志，也不存储任何 SSH 明文密码。",
+        ["LocChkRememberQueue"] = "退出时自动记住未完成队列（仅存本机 queue.json，完成或清空后自动删除）",
+        ["LocMsgQueueRestored"] = "已自动恢复上次未完成的 {0} 个任务{1}",
+        ["LocMsgQueueRestoredMissing"] = "（已跳过 {0} 个源文件已移动/删除的项）",
+        ["LocChkMacLocalCache"] = "启用 Mac 本地 SSD 缓存流水线（避免 SMB 卡顿与 faststart 重复写网盘）",
+        ["LocChkMacHwDecode"] = "启用 VideoToolbox 全链路硬解与硬缩放（不兼容源自动回退软解）",
+        ["LocMacStageIn"] = "缓存拉取 → SSD",
+        ["LocMacStageLocalEnc"] = "Mac 本地编码中",
+        ["LocMacStageOut"] = "回传 SMB 中",
+        ["LocChkEnableErrorLog"] = "记录任务失败 / 报错日志到本地文件（默认存于程序目录 logs 子文件夹）",
+        ["LocLblErrorLogDir"] = "报错日志目录：",
+        ["LocTipErrorLogDir"] = "留空默认存放于程序安装目录下的 logs 子文件夹（如只读则自动回退到 LocalAppData）",
+        ["LocBtnOpenDir"] = "打开",
+        ["LocDlgErrorLogDir"] = "选择任务报错日志存放目录",
+        ["LocMsgLogDirUnavailable"] = "无法创建或打开报错日志目录",
+        ["LocMsgTolerantFallback"] = "[容错重试] 检测到源视频坏帧或音频解码异常，已启用丢弃损坏包/容错参数重试...",
+        ["LocPrivacyNote"] = "实时编码输出仅保存在内存中，不保存 SSH 密码。未完成队列（queue.json）与失败报错日志（logs）仅按上方开关保存在本机，未完成队列在完成或清空后自动删除。",
 
         // Settings -> Video & Audio
         ["LocSecVideoTitle"] = "视频与音频预设（本机 NVEncC）",
@@ -264,7 +279,7 @@ public static class LocalizationManager
         ["LocMacPriLow"] = "低于正常 (nice 10，轻量让路)",
         ["LocMacPriNormal"] = "正常 (默认，空闲时已可跑满 VideoToolbox 引擎)",
         ["LocMacPriHigh"] = "高优 (仅在免密 sudo 可用时提权，否则自动回退正常)",
-        ["LocNoteMacScale"] = "注意：Apple VideoToolbox 的质量刻度与 Windows NVENC 相反，数值越大越清晰（默认 60）。",
+        ["LocNoteMacScale"] = "注意：Apple VideoToolbox 质量刻度与 Windows NVENC 相反，数值越大越清晰（默认 60）。预设选「Speed」时，ffmpeg 也会自动开启 -prio_speed 1；两种工具都会在硬件解码失败时自动回退软解。",
 
         // Runtime Messages & Dialogs
         ["LocMsgScanning"] = "正在递归扫描目录...",
@@ -359,7 +374,7 @@ public static class LocalizationManager
     private static readonly Dictionary<string, string> EnUs = new(StringComparer.Ordinal)
     {
         // Window & Header
-        ["LocWindowTitle"] = "FluxBrake - GPU Batch Video Transcoder",
+        ["LocWindowTitle"] = "FluxBrake",
         ["LocExecLocal"] = "Local NVIDIA",
         ["LocExecMac"] = "Remote Mac",
         ["LocExecDual"] = "Dual Parallel",
@@ -491,7 +506,22 @@ public static class LocalizationManager
         ["LocBtnOpenConfigDir"] = "Open Config Folder",
         ["LocConfigLabelPortable"] = "Portable mode: config.json (beside executable)",
         ["LocConfigLabelInstalled"] = @"Installed mode: %APPDATA%\FluxBrake\config.json",
-        ["LocPrivacyNote"] = "Live encoder output stays in memory only. No encode history logs or SSH passwords are written to disk.",
+        ["LocChkRememberQueue"] = "Remember unfinished queue on exit (local queue.json only; auto-deleted when done or cleared)",
+        ["LocMsgQueueRestored"] = "Restored {0} unfinished item(s) from your last session{1}",
+        ["LocMsgQueueRestoredMissing"] = " (skipped {0} missing source file(s))",
+        ["LocChkMacLocalCache"] = "Stage jobs on Mac local SSD cache (eliminates SMB stalls & faststart double-writes)",
+        ["LocChkMacHwDecode"] = "Enable full VideoToolbox HW decode & scale_vt (auto-fallback to SW decode)",
+        ["LocMacStageIn"] = "Staging → Mac SSD",
+        ["LocMacStageLocalEnc"] = "Encoding on SSD",
+        ["LocMacStageOut"] = "Uploading → SMB",
+        ["LocChkEnableErrorLog"] = "Save failed/error task logs locally (defaults to the logs subfolder under the app directory)",
+        ["LocLblErrorLogDir"] = "Error Log Dir:",
+        ["LocTipErrorLogDir"] = "Leave blank to use <AppFolder>\\logs (falls back to LocalAppData if read-only)",
+        ["LocBtnOpenDir"] = "Open",
+        ["LocDlgErrorLogDir"] = "Select error log folder",
+        ["LocMsgLogDirUnavailable"] = "Unable to create or open error log folder",
+        ["LocMsgTolerantFallback"] = "[Tolerant Retry] Corrupt packet or decode error detected; retrying with discard-corrupt & audio tolerance...",
+        ["LocPrivacyNote"] = "Live encoder output stays in memory only and no SSH passwords are stored. Unfinished queue (queue.json) and error logs (logs/) follow the toggles above locally; queue.json auto-deletes when done or cleared.",
 
         // Settings -> Video & Audio
         ["LocSecVideoTitle"] = "Video & Audio Presets (Local NVEncC)",
@@ -612,7 +642,7 @@ public static class LocalizationManager
         ["LocMacPriLow"] = "Low (nice 10)",
         ["LocMacPriNormal"] = "Normal (default; saturates VideoToolbox when idle)",
         ["LocMacPriHigh"] = "High (uses passwordless sudo if available, else normal)",
-        ["LocNoteMacScale"] = "Note: Apple VideoToolbox uses a reversed quality scale vs. NVENC — higher values mean sharper output (default 60).",
+        ["LocNoteMacScale"] = "Note: Apple VideoToolbox uses a reversed quality scale vs. NVENC — higher values mean sharper output (default 60). Selecting Speed also passes -prio_speed 1 on ffmpeg; both tools auto-fallback to software decode if needed.",
 
         // Runtime Messages & Dialogs
         ["LocMsgScanning"] = "Scanning folders recursively...",

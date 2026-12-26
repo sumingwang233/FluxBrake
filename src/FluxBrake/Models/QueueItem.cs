@@ -30,6 +30,8 @@ public sealed class QueueItem : INotifyPropertyChanged
     private string _sizeSummary = string.Empty;
     private string _errorMessage = string.Empty;
     private bool _shouldSkip;
+    private long _inputBytes;
+    private long _outputBytes;
 
     public bool IsSelected
     {
@@ -43,8 +45,90 @@ public sealed class QueueItem : INotifyPropertyChanged
     public string ParentFolderName { get; init; } = string.Empty;
     public string DroppedRoot { get; init; } = string.Empty;
     public string RelativeDir { get; init; } = string.Empty;
-    public long InputBytes { get; set; }
-    public long OutputBytes { get; set; }
+    public long InputBytes
+    {
+        get => _inputBytes;
+        set
+        {
+            if (_inputBytes != value)
+            {
+                _inputBytes = value;
+                OnPropertyChanged();
+                NotifySizeVisuals();
+            }
+        }
+    }
+
+    public long OutputBytes
+    {
+        get => _outputBytes;
+        set
+        {
+            if (_outputBytes != value)
+            {
+                _outputBytes = value;
+                OnPropertyChanged();
+                NotifySizeVisuals();
+            }
+        }
+    }
+
+    public bool HasSizeVisual => InputBytes > 0 && OutputBytes > 0;
+    public bool SizeIsSmaller => !HasSizeVisual || OutputBytes <= InputBytes;
+    public double SizeBarFraction => !HasSizeVisual
+        ? 0
+        : Math.Clamp((double)OutputBytes / InputBytes, 0.04, 1.0);
+    public string SizeDeltaBadge
+    {
+        get
+        {
+            if (!HasSizeVisual) return string.Empty;
+            var pct = (1.0 - (double)OutputBytes / InputBytes) * 100.0;
+            return pct >= 0 ? $"-{pct:0}%" : $"+{Math.Abs(pct):0}%";
+        }
+    }
+    public string SizeCompactRange => !HasSizeVisual
+        ? SizeSummary
+        : $"{PathNamingService.FormatBytes(InputBytes)} → {PathNamingService.FormatBytes(OutputBytes)}";
+
+    private void NotifySizeVisuals()
+    {
+        OnPropertyChanged(nameof(HasSizeVisual));
+        OnPropertyChanged(nameof(SizeIsSmaller));
+        OnPropertyChanged(nameof(SizeBarFraction));
+        OnPropertyChanged(nameof(SizeDeltaBadge));
+        OnPropertyChanged(nameof(SizeCompactRange));
+    }
+
+    private void NotifySpeedVisuals()
+    {
+        OnPropertyChanged(nameof(SpeedBadgeKind));
+        OnPropertyChanged(nameof(HasSpeedBadge));
+        OnPropertyChanged(nameof(HasErrorBadge));
+        OnPropertyChanged(nameof(SpeedTooltip));
+    }
+
+    public string SpeedBadgeKind => State switch
+    {
+        QueueItemState.Failed => "error",
+        QueueItemState.Completed => "done",
+        QueueItemState.Skipped => "skipped",
+        QueueItemState.EncodingHw or QueueItemState.EncodingSw or QueueItemState.EncodingMac =>
+            SpeedInfo.Contains("SSD", StringComparison.OrdinalIgnoreCase) ||
+            SpeedInfo.Contains("SMB", StringComparison.OrdinalIgnoreCase) ||
+            SpeedInfo.Contains("缓存", StringComparison.Ordinal) ||
+            SpeedInfo.Contains("回传", StringComparison.Ordinal) ||
+            SpeedInfo.Contains("Staging", StringComparison.OrdinalIgnoreCase) ||
+            SpeedInfo.Contains("Uploading", StringComparison.OrdinalIgnoreCase)
+                ? "stage"
+                : "encoding",
+        QueueItemState.Canceled => "canceled",
+        _ => "idle"
+    };
+
+    public bool HasSpeedBadge => !string.IsNullOrWhiteSpace(SpeedInfo) || State == QueueItemState.Failed;
+    public bool HasErrorBadge => State == QueueItemState.Failed && (!string.IsNullOrWhiteSpace(ErrorMessage) || !string.IsNullOrWhiteSpace(SpeedInfo));
+    public string SpeedTooltip => !string.IsNullOrWhiteSpace(ErrorMessage) ? ErrorMessage : SpeedInfo;
 
     public string OutputPath
     {
@@ -67,6 +151,7 @@ public sealed class QueueItem : INotifyPropertyChanged
             {
                 _state = value;
                 OnPropertyChanged();
+                NotifySpeedVisuals();
             }
             Status = LocalizationManager.FormatState(value);
         }
@@ -93,19 +178,19 @@ public sealed class QueueItem : INotifyPropertyChanged
     public string SpeedInfo
     {
         get => _speedInfo;
-        set { if (_speedInfo != value) { _speedInfo = value; OnPropertyChanged(); } }
+        set { if (_speedInfo != value) { _speedInfo = value; OnPropertyChanged(); NotifySpeedVisuals(); } }
     }
 
     public string SizeSummary
     {
         get => _sizeSummary;
-        set { if (_sizeSummary != value) { _sizeSummary = value; OnPropertyChanged(); } }
+        set { if (_sizeSummary != value) { _sizeSummary = value; OnPropertyChanged(); NotifySizeVisuals(); } }
     }
 
     public string ErrorMessage
     {
         get => _errorMessage;
-        set { if (_errorMessage != value) { _errorMessage = value; OnPropertyChanged(); } }
+        set { if (_errorMessage != value) { _errorMessage = value; OnPropertyChanged(); NotifySpeedVisuals(); } }
     }
 
     public bool IsProbed { get; set; }

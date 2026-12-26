@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<QueueItem> _queue = [];
     private readonly ObservableCollection<string> _excludedExts = [];
     private bool _isLoadingUi = true;
+    private bool _queueRestored;
     private bool _isEncoding;
     private bool _isSettingsOpen;
     private bool _isDragActive;
@@ -53,6 +54,7 @@ public partial class MainWindow : Window
         {
             await RefreshGpuBadgeAsync();
             RefreshReadinessAndGuide();
+            RestoreQueueFromDisk();
             var validArgs = startupPaths.Where(p => !p.StartsWith("--", StringComparison.Ordinal)).ToArray();
             if (validArgs.Length > 0)
                 await AddInputsAsync(validArgs);
@@ -233,6 +235,9 @@ public partial class MainWindow : Window
             CmbFontFamily.SelectedIndex = 0;
         CmbFontRendering.SelectedValue = _config.FontRendering;
 
+        ChkRememberQueue.IsChecked = _config.RememberQueue;
+        ChkEnableErrorLog.IsChecked = _config.EnableErrorLog;
+        TxtErrorLogDir.Text = _config.ErrorLogDirectory;
         CmbExecMode.SelectedValue = _config.ExecutionMode;
 
         CmbCodec.SelectedValue = _config.VideoCodec;
@@ -292,6 +297,8 @@ public partial class MainWindow : Window
         LblMacQuality.Text = mac.Quality.ToString();
         CmbMacPriority.SelectedValue = mac.ProcessPriority;
         CmbMacConcurrency.SelectedValue = mac.Concurrency.ToString();
+        ChkMacLocalCache.IsChecked = mac.UseLocalCache;
+        ChkMacHwDecode.IsChecked = mac.EnableHardwareDecode;
         TxtMacExtraArgs.Text = mac.ExtraArgs;
     }
 
@@ -300,6 +307,9 @@ public partial class MainWindow : Window
         if (_isLoadingUi)
             return;
 
+        _config.RememberQueue = ChkRememberQueue.IsChecked == true;
+        _config.EnableErrorLog = ChkEnableErrorLog.IsChecked == true;
+        _config.ErrorLogDirectory = TxtErrorLogDir.Text.Trim();
         if (CmbExecMode.SelectedValue is string mode) _config.ExecutionMode = mode;
 
         if (CmbCodec.SelectedValue is string codec) _config.VideoCodec = codec;
@@ -360,6 +370,8 @@ public partial class MainWindow : Window
         mac.Quality = (int)Math.Round(SldMacQuality.Value);
         if (CmbMacPriority.SelectedValue is string mPri) mac.ProcessPriority = mPri;
         if (CmbMacConcurrency.SelectedValue is string mConcStr && int.TryParse(mConcStr, out var mConc)) mac.Concurrency = Math.Clamp(mConc, 1, 3);
+        mac.UseLocalCache = ChkMacLocalCache.IsChecked == true;
+        mac.EnableHardwareDecode = ChkMacHwDecode.IsChecked == true;
         mac.ExtraArgs = TxtMacExtraArgs.Text.Trim();
 
         try { _config.Save(); } catch { }
@@ -511,9 +523,6 @@ public partial class MainWindow : Window
     private void BtnSummaryPreset_Click(object sender, RoutedEventArgs e)
         => SetSettingsOpen(true, "video");
 
-    private void BtnSummaryOutput_Click(object sender, RoutedEventArgs e)
-        => SetSettingsOpen(true, "output");
-
     private void BtnGuideJump_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is string sec)
@@ -568,17 +577,7 @@ public partial class MainWindow : Window
         var codecText = string.Equals(_config.VideoCodec, "h264", StringComparison.OrdinalIgnoreCase) ? "H.264" : "H.265";
         var resText = _config.LimitResolution ? $"≤{_config.MaxHeight}p" : LocalizationManager.T("LocSummaryOriginalRes");
         var depthText = _config.OutputDepth == 10 ? " · 10-bit" : string.Empty;
-        BtnSummaryPreset.Content = $"{codecText} · QVBR {_config.Qvbr:0} · {resText}{depthText}";
-
-        var rawOut = string.IsNullOrWhiteSpace(_config.OutputPathTemplate)
-            ? LocalizationManager.T("LocSummarySameAsSource")
-            : _config.OutputPathTemplate;
-        var compactOut = rawOut;
-        var userVideos = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
-        if (!string.IsNullOrWhiteSpace(userVideos) && compactOut.StartsWith(userVideos, StringComparison.OrdinalIgnoreCase))
-            compactOut = "Videos" + compactOut[userVideos.Length..];
-        SummaryOutputText.Text = LocalizationManager.T("LocSummaryOutputPrefix", compactOut);
-        BtnSummaryOutput.ToolTip = LocalizationManager.T("LocTipSummaryOutput", rawOut);
+        BtnSummaryPreset.Content = $"{codecText} · {_config.Preset} · QVBR {_config.Qvbr:0} · {resText}{depthText}";
     }
 
     private void ConfigControl_Changed(object sender, RoutedEventArgs e) => SaveUiToConfig();
@@ -705,6 +704,76 @@ public partial class MainWindow : Window
             ApplyThemeAndSyncUi(themeName, save: true);
     }
 
+    private void PersistQueueIfNeeded()
+    {
+        if (!_queueRestored)
+            return;
+        if (_config.RememberQueue)
+            QueuePersistenceService.SaveUnfinished(_queue);
+        else
+            QueuePersistenceService.Clear();
+    }
+
+    private void RestoreQueueFromDisk()
+    {
+        _queueRestored = true;
+        if (!_config.RememberQueue)
+            return;
+
+        var (restored, missing) = QueuePersistenceService.Load();
+        if (restored.Count == 0 && missing == 0)
+            return;
+
+        var existing = new HashSet<string>(_queue.Select(q => q.SourcePath), StringComparer.OrdinalIgnoreCase);
+        var addedCount = 0;
+        foreach (var item in restored)
+        {
+            if (existing.Add(item.SourcePath))
+            {
+                _queue.Add(item);
+                addedCount++;
+            }
+        }
+
+        if (addedCount > 0)
+        {
+            RefreshWaitingOutputPaths();
+            UpdateQueueStats();
+            var missingTip = missing > 0 ? LocalizationManager.T("LocMsgQueueRestoredMissing", missing) : string.Empty;
+            StatusBarText.Text = LocalizationManager.T("LocMsgQueueRestored", addedCount, missingTip);
+            OverallStatusText.Text = LocalizationManager.T("LocMsgQueueRestored", addedCount, missingTip);
+        }
+        else if (missing > 0)
+        {
+            QueuePersistenceService.Clear();
+        }
+    }
+
+    private void ChkRememberQueue_Click(object sender, RoutedEventArgs e)
+    {
+        SaveUiToConfig();
+        PersistQueueIfNeeded();
+    }
+
+    private void BtnBrowseErrorLogDir_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = LocalizationManager.T("LocDlgErrorLogDir") };
+        if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+            TxtErrorLogDir.Text = dlg.FolderName;
+    }
+
+    private void BtnOpenErrorLogDir_Click(object sender, RoutedEventArgs e)
+    {
+        var dir = ErrorLogService.EnsureAndGetOpenableDirectory(_config);
+        if (!string.IsNullOrWhiteSpace(dir))
+            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        else
+            StatusBarText.Text = LocalizationManager.T("LocMsgLogDirUnavailable");
+    }
+
+    private void BtnResetErrorLogDir_Click(object sender, RoutedEventArgs e)
+        => TxtErrorLogDir.Text = string.Empty;
+
     private void BtnOpenConfigDir_Click(object sender, RoutedEventArgs e)
     {
         var dir = Path.GetDirectoryName(AppConfig.DefaultConfigPath);
@@ -753,6 +822,7 @@ public partial class MainWindow : Window
         if (total == 0)
         {
             QueueStatsText.Text = LocalizationManager.T("LocStatsEmpty");
+            PersistQueueIfNeeded();
             return;
         }
 
@@ -769,6 +839,7 @@ public partial class MainWindow : Window
         if (skipped > 0) parts.Add(LocalizationManager.T("LocStatsSkipped", skipped));
         if (failed > 0) parts.Add(LocalizationManager.T("LocStatsFailed", failed));
         QueueStatsText.Text = string.Join(" · ", parts);
+        PersistQueueIfNeeded();
     }
 
     private async Task AddInputsAsync(IEnumerable<string> paths)
@@ -1528,5 +1599,6 @@ public partial class MainWindow : Window
     {
         _cts?.Cancel();
         SaveUiToConfig();
+        PersistQueueIfNeeded();
     }
 }

@@ -130,11 +130,25 @@ public static partial class TranscodeEngine
         AppConfig cfg,
         string outputFilePath,
         bool useSwDecode,
-        bool forceReencodeAudio = false)
+        bool forceReencodeAudio = false,
+        bool tolerantMode = false)
     {
         var args = new List<string>
         {
-            useSwDecode ? "--avsw" : "--avhw",
+            useSwDecode ? "--avsw" : "--avhw"
+        };
+
+        if (tolerantMode)
+        {
+            args.Add("--input-option");
+            args.Add("fflags:+discardcorrupt+genpts");
+            args.Add("--input-option");
+            args.Add("err_detect:ignore_err");
+            args.Add("--audio-ignore-decode-error");
+            args.Add("100");
+        }
+
+        args.AddRange([
             "-i", item.SourcePath,
             "-c", cfg.VideoCodec,
             "--preset", cfg.Preset,
@@ -144,7 +158,7 @@ public static partial class TranscodeEngine
             "--colormatrix", "auto",
             "--colorprim", "auto",
             "--transfer", "auto"
-        };
+        ]);
 
         if (cfg.LimitResolution && cfg.MaxWidth > 0 && cfg.MaxHeight > 0)
         {
@@ -259,7 +273,29 @@ public static partial class TranscodeEngine
         item.SpeedInfo = string.Empty;
         item.ProgressPercent = 0;
 
-        var (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, startSw, false, onRawLine, ct);
+        var tailLines = new Queue<string>();
+        var tailLock = new object();
+        void CaptureTail(string line)
+        {
+            if (line.Contains("error", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("invalid", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("corrupt", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("回退", StringComparison.Ordinal) ||
+                line.Contains("容错", StringComparison.Ordinal) ||
+                line.Contains("Fallback", StringComparison.OrdinalIgnoreCase))
+            {
+                lock (tailLock)
+                {
+                    tailLines.Enqueue(line.Length > 260 ? line[..260] : line);
+                    while (tailLines.Count > 12)
+                        tailLines.Dequeue();
+                }
+            }
+            onRawLine?.Invoke(line);
+        }
+
+        var (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, startSw, false, false, CaptureTail, ct);
 
         if (ct.IsCancellationRequested)
         {
@@ -272,9 +308,9 @@ public static partial class TranscodeEngine
         if (exitCode != 0 && !startSw && cfg.FallbackToSwDecode)
         {
             TryDeleteFile(tmpPath);
-            onRawLine?.Invoke(LocalizationManager.T("LocMsgSwFallback"));
+            CaptureTail(LocalizationManager.T("LocMsgSwFallback"));
             item.ProgressPercent = 0;
-            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, false, onRawLine, ct);
+            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, false, false, CaptureTail, ct);
 
             if (ct.IsCancellationRequested)
             {
@@ -285,12 +321,12 @@ public static partial class TranscodeEngine
             }
         }
 
-        if (exitCode != 0 && usedCopyAudio)
+        if (exitCode != 0)
         {
             TryDeleteFile(tmpPath);
-            onRawLine?.Invoke(LocalizationManager.T("LocMsgAudioFallback"));
+            CaptureTail(LocalizationManager.T(usedCopyAudio ? "LocMsgAudioFallback" : "LocMsgTolerantFallback"));
             item.ProgressPercent = 0;
-            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, true, onRawLine, ct);
+            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, usedCopyAudio, true, CaptureTail, ct);
 
             if (ct.IsCancellationRequested)
             {
@@ -327,6 +363,9 @@ public static partial class TranscodeEngine
         item.State = QueueItemState.Failed;
         item.ErrorMessage = string.IsNullOrWhiteSpace(lastError) ? $"NVEncC exit {exitCode}" : lastError;
         item.SpeedInfo = ShortenError(item.ErrorMessage);
+        List<string> snapshot;
+        lock (tailLock) snapshot = tailLines.ToList();
+        ErrorLogService.LogFailure(cfg, item, $"Local NVIDIA ({cfg.ProcessPriority})", item.ErrorMessage, snapshot);
         return false;
     }
 
@@ -337,11 +376,12 @@ public static partial class TranscodeEngine
         string outputPath,
         bool useSwDecode,
         bool forceReencodeAudio,
+        bool tolerantMode,
         Action<string>? onRawLine,
         CancellationToken ct)
     {
         item.State = useSwDecode ? QueueItemState.EncodingSw : QueueItemState.EncodingHw;
-        var args = BuildArguments(item, cfg, outputPath, useSwDecode, forceReencodeAudio);
+        var args = BuildArguments(item, cfg, outputPath, useSwDecode, forceReencodeAudio, tolerantMode);
         var sw = Stopwatch.StartNew();
 
         var psi = new ProcessStartInfo

@@ -25,6 +25,7 @@
 - **Liquid Glass UI & smooth motion (v1.0.1)**: Windows 11 Acrylic translucent glass backdrop with a customizable opacity slider (`35%–100%`, default `82%` under **Settings → General & Appearance**), frosted panels, subtle radial ambient glows, and tactile hover/press micro-interactions (keeps ClearType typography razor sharp).
 - **Clean queue workspace & unified Settings center**: Single-row header with node switcher, circular Sun/Moon theme icon, and matching circular Gear Settings icon; live NVEncC/GPU status pill anchored at the bottom right.
 - **Built-in Quick Guide & Dual-Node Safeguards (v1.0.1)**: Includes a live readiness checklist, step-by-step Quick Guide, and smart top-of-queue alerts when `NVEncC64.exe` or remote Mac path mappings are missing. In Dual Parallel mode, unavailable Mac workers automatically trip a circuit breaker and re-queue items back to Local NVIDIA instead of failing the batch.
+- **Mac Local SSD Cache, Tolerant Recovery, Error Logs & Queue Restore (v1.0.3)**: Remote Mac jobs stage source/output on local SSD (`/tmp/fluxbrake_cache`) with space checks and automatic cleanup to eliminate SMB stalls and `faststart` double-writes. `HandBrakeCLI` enables `--enable-hw-decoding videotoolbox` and `ffmpeg` enables `-hwaccel videotoolbox`, `scale_vt`, `-allow_sw 0 -power_efficient 0` (plus `-prio_speed 1` under Speed preset), with inline software-decode fallback. Local `NVEncC` adds a tolerant retry pass (`fflags:+discardcorrupt+genpts`, `err_detect:ignore_err`, `--audio-ignore-decode-error 100`) to recover from damaged packets such as `Invalid NAL unit size`. Adds **Remember unfinished queue** (local `queue.json`, auto-deleted when done or cleared) and **Failure/Error Log Recording** (defaults to `<AppFolder>\logs`, customizable in Settings). Streamlines the header (pure `FluxBrake` title, preset pill moved top-left, duplicate logo and output pill removed). Queue **Size Change** shows a proportional bar + delta pill, and **Speed / Time / Error** shows color-coded status pills with hover tooltips.
 - **Seamless In-Place Upgrades (v1.0.2)**: Setup automatically detects existing installations (including cross-hive Current-User/All-Users installs and existing portable folders), reuses the old directory without triggering a generic folder-exists warning, closes running instances cleanly, removes stale `is-*.tmp` leftovers, preserves user settings and `bin\`, adds configurable **multi-video concurrency** (Local `1–4` / Remote Mac `1–3` workers with thread-safe queue and output reservation), and fixes Light-mode dropdown selected-item text contrast.
 - **Multi-language UI & Crisp Typography (v1.0.1)**: The installer auto-detects Windows display language (English, Simplified Chinese, Japanese, Korean, German, French, Spanish, Russian). Inside the app, switch live between **Follow System / 简体中文 / English**, enable **Display + ClearType** rendering by default, and pick any installed system font with live preview.
 - **Full-GPU pipeline & priority controls**: Drives `NVEncC64.exe` with `--avhw`, software fallback, safe audio re-encoding if `ffprobe` is absent, unique `.fluxtmp` atomic writes, Windows priority (`Idle` / `BelowNormal` / `Normal` / `AboveNormal` / `High`), and macOS priority (`background` / `low` / `normal` / `high`).
@@ -33,12 +34,12 @@
 
 ## Installation
 
-Download `v1.0.2` from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
+Download `v1.0.3` from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
 
 | Package | Use Case | Config Location |
 | :--- | :--- | :--- |
-| `FluxBrake-1.0.2-win-x64-Setup.exe` | Standard Windows installer (auto-detects OS language, Start Menu & optional desktop shortcut) | `%APPDATA%\FluxBrake\config.json` |
-| `FluxBrake-1.0.2-win-x64-Portable.zip` | Extract-and-run portable edition (`portable.mode`) | `config.json` beside `FluxBrake.exe` |
+| `FluxBrake-1.0.3-win-x64-Setup.exe` | Standard Windows installer (auto-detects OS language, Start Menu & optional desktop shortcut) | `%APPDATA%\FluxBrake\config.json` |
+| `FluxBrake-1.0.3-win-x64-Portable.zip` | Extract-and-run portable edition (`portable.mode`) | `config.json` beside `FluxBrake.exe` |
 
 Both packages are **self-contained** (.NET runtime included).
 

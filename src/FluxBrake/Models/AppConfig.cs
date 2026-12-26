@@ -22,6 +22,8 @@ public sealed class MacRemoteConfig
     public string Preset { get; set; } = "quality";             // quality | speed
     public string ProcessPriority { get; set; } = "normal";     // background | low | normal | high
     public int Concurrency { get; set; } = 1;                   // 1..3
+    public bool UseLocalCache { get; set; } = true;             // Stage source/output on Mac local SSD before/after encode
+    public bool EnableHardwareDecode { get; set; } = true;      // VideoToolbox HW decode & scale_vt with SW fallback
     public string ExtraArgs { get; set; } = string.Empty;
 
     public void Normalize()
@@ -53,6 +55,9 @@ public sealed class AppConfig
     public string FontFamily { get; set; } = "auto";             // auto or installed font family name
     public string FontRendering { get; set; } = "display";       // display | ideal
     public bool HasCompletedOnboarding { get; set; } = false;
+    public bool RememberQueue { get; set; } = true;              // Persist unfinished items locally across restarts
+    public bool EnableErrorLog { get; set; } = true;             // Write failed/error task details to local log file
+    public string ErrorLogDirectory { get; set; } = string.Empty; // Empty = <appDir>\logs
     public string ExecutionMode { get; set; } = "local_nvenc";   // local_nvenc | remote_mac | dual_parallel
     public int LocalConcurrency { get; set; } = 1;               // 1..4
 
@@ -198,6 +203,7 @@ public sealed class AppConfig
             ExecutionMode = "local_nvenc";
         NvencPath = (NvencPath ?? string.Empty).Trim();
         FfprobePath = (FfprobePath ?? string.Empty).Trim();
+        ErrorLogDirectory = (ErrorLogDirectory ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(OutputPathTemplate))
             OutputPathTemplate = GetDefaultOutputTemplate();
         if (string.IsNullOrWhiteSpace(FileNameFormat))

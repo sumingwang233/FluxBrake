@@ -201,13 +201,95 @@ public partial class App : Application
             "/Volumes/Videos/it's [Sample]/demo.mkv",
             "/Volumes/Videos/Output/demo.fluxtmp.mp4",
             "/Volumes/Videos/Output/demo.mp4",
-            "/Volumes/Videos/Output");
-        if (!cmd.Contains("vt_h265_10bit") || !cmd.Contains("-q 60") || !cmd.Contains("--optimize") || !cmd.Contains("ca_aac"))
+            "/Volumes/Videos/Output",
+            "tok12345");
+        if (!cmd.Contains("vt_h265_10bit") || !cmd.Contains("-q 60") || !cmd.Contains("--optimize") || !cmd.Contains("ca_aac") ||
+            !cmd.Contains("--enable-hw-decoding videotoolbox") || !cmd.Contains("/tmp/fluxbrake_cache/tok12345") ||
+            !cmd.Contains("trap 'rm -rf") || !cmd.Contains("SW decode"))
         {
-            Console.WriteLine($"[FAIL] Unexpected Mac command: {cmd}");
+            Console.WriteLine($"[FAIL] Unexpected Mac HandBrakeCLI command: {cmd}");
             return 1;
         }
-        Console.WriteLine("[TEST] MacRemoteEngine HandBrakeCLI command & QueueItemState OK");
+        // Test ffmpeg zero-copy VideoToolbox + scale_vt + prio_speed + rotation fallback
+        cfg.MacRemote.Tool = "ffmpeg";
+        cfg.MacRemote.Preset = "speed";
+        var ffCmd = MacRemoteEngine.BuildRemoteEncodeCommand(
+            item, cfg, "/Volumes/Videos/demo.mkv", "/Volumes/Videos/Output/demo.fluxtmp.mp4", "/Volumes/Videos/Output/demo.mp4", "/Volumes/Videos/Output", "ff01");
+        if (!ffCmd.Contains("-hwaccel videotoolbox") || !ffCmd.Contains("videotoolbox_vld") || !ffCmd.Contains("scale_vt=") ||
+            !ffCmd.Contains("-allow_sw 0") || !ffCmd.Contains("-power_efficient 0") || !ffCmd.Contains("-prio_speed 1"))
+        {
+            Console.WriteLine($"[FAIL] Unexpected Mac ffmpeg command: {ffCmd}");
+            return 1;
+        }
+        var rotItem = new QueueItem { SourcePath = @"D:\Videos\rot.mov", IsProbed = true, ProbeSucceeded = true, Width = 1920, Height = 1080, Rotation = 90 };
+        var rotCmd = MacRemoteEngine.BuildRemoteEncodeCommand(
+            rotItem, cfg, "/Volumes/Videos/rot.mov", "/Volumes/Videos/Output/rot.fluxtmp.mp4", "/Volumes/Videos/Output/rot.mp4", "/Volumes/Videos/Output", "ff02");
+        if (rotCmd.Contains("videotoolbox_vld") || !rotCmd.Contains("scale="))
+        {
+            Console.WriteLine($"[FAIL] Rotated video should avoid videotoolbox_vld locked surface: {rotCmd}");
+            return 1;
+        }
+        cfg.MacRemote.Tool = "HandBrakeCLI";
+        cfg.MacRemote.Preset = "quality";
+        Console.WriteLine("[TEST] MacRemoteEngine local cache, HW decode, scale_vt & QueueItemState OK");
+
+        // Test QueueItem visual properties
+        var visItem = new QueueItem { SourcePath = @"D:\Videos\vis.mp4", InputBytes = 1000, OutputBytes = 400, State = QueueItemState.Completed, SpeedInfo = "01:12" };
+        if (!visItem.HasSizeVisual || !visItem.SizeIsSmaller || visItem.SizeDeltaBadge != "-60%" || Math.Abs(visItem.SizeBarFraction - 0.4) > 0.01 || visItem.SpeedBadgeKind != "done")
+        {
+            Console.WriteLine($"[FAIL] QueueItem visuals: delta={visItem.SizeDeltaBadge} bar={visItem.SizeBarFraction} kind={visItem.SpeedBadgeKind}");
+            return 1;
+        }
+        visItem.OutputBytes = 1200;
+        if (visItem.SizeIsSmaller || visItem.SizeDeltaBadge != "+20%")
+        {
+            Console.WriteLine($"[FAIL] QueueItem growth visuals: smaller={visItem.SizeIsSmaller} delta={visItem.SizeDeltaBadge}");
+            return 1;
+        }
+        visItem.State = QueueItemState.Failed;
+        visItem.ErrorMessage = "codec error";
+        if (visItem.SpeedBadgeKind != "error" || !visItem.HasErrorBadge || visItem.SpeedTooltip != "codec error")
+        {
+            Console.WriteLine($"[FAIL] QueueItem error badge: kind={visItem.SpeedBadgeKind}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] QueueItem size-bar & speed/error visual badges OK");
+
+        // Test QueuePersistenceService atomic roundtrip & auto-delete
+        var tmpQDir = Path.Combine(Path.GetTempPath(), $"fb_qtest_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpQDir);
+        try
+        {
+            var realA = Path.Combine(tmpQDir, "a.mp4");
+            var realB = Path.Combine(tmpQDir, "b.mp4");
+            var missingC = Path.Combine(tmpQDir, "missing.mp4");
+            var doneD = Path.Combine(tmpQDir, "done.mp4");
+            File.WriteAllText(realA, "x");
+            File.WriteAllText(realB, "y");
+            File.WriteAllText(doneD, "z");
+            var qPath = Path.Combine(tmpQDir, "queue.json");
+            QueuePersistenceService.SaveUnfinished(
+            [
+                new QueueItem { SourcePath = realA, State = QueueItemState.EncodingMac },
+                new QueueItem { SourcePath = realB, State = QueueItemState.Failed, ErrorMessage = "boom" },
+                new QueueItem { SourcePath = missingC, State = QueueItemState.Waiting },
+                new QueueItem { SourcePath = doneD, State = QueueItemState.Completed }
+            ], qPath);
+            if (!File.Exists(qPath)) { Console.WriteLine("[FAIL] queue.json not written"); return 1; }
+            var (loaded, missingCnt) = QueuePersistenceService.Load(qPath);
+            if (loaded.Count != 2 || missingCnt != 1 || loaded[0].State != QueueItemState.Waiting || loaded[1].State != QueueItemState.Failed)
+            {
+                Console.WriteLine($"[FAIL] Queue restore mismatch: count={loaded.Count} missing={missingCnt} s0={loaded.FirstOrDefault()?.State}");
+                return 1;
+            }
+            QueuePersistenceService.SaveUnfinished([new QueueItem { SourcePath = doneD, State = QueueItemState.Completed }], qPath);
+            if (File.Exists(qPath)) { Console.WriteLine("[FAIL] queue.json should auto-delete when no unfinished items remain"); return 1; }
+            Console.WriteLine("[TEST] QueuePersistenceService roundtrip & auto-delete OK");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpQDir, true); } catch { }
+        }
 
         var priCfg = new AppConfig
         {
@@ -247,6 +329,36 @@ public partial class App : Application
             Console.WriteLine($"[FAIL] Mac high priority missing: {hiCmd}");
             return 1;
         }
+        // Test tolerant bad-packet arguments & ErrorLogService
+        var tolArgs = TranscodeEngine.BuildArguments(item, cfg, @"D:\Out\demo.mp4", useSwDecode: true, forceReencodeAudio: true, tolerantMode: true);
+        if (!tolArgs.Contains("fflags:+discardcorrupt+genpts") || !tolArgs.Contains("err_detect:ignore_err") || !tolArgs.Contains("--audio-ignore-decode-error"))
+        {
+            Console.WriteLine($"[FAIL] Missing tolerant args: {string.Join(' ', tolArgs)}");
+            return 1;
+        }
+        var tmpLogDir = Path.Combine(Path.GetTempPath(), $"fb_logtest_{Guid.NewGuid():N}");
+        try
+        {
+            var logCfg = new AppConfig { EnableErrorLog = true, ErrorLogDirectory = tmpLogDir };
+            var writtenLog = ErrorLogService.LogFailure(logCfg, item, "Local NVIDIA", "Invalid NAL unit size (0 > 17953).", ["line1", "line2"]);
+            if (string.IsNullOrWhiteSpace(writtenLog) || !File.Exists(writtenLog) || !File.ReadAllText(writtenLog).Contains("Invalid NAL unit size"))
+            {
+                Console.WriteLine($"[FAIL] ErrorLogService did not write expected log: {writtenLog}");
+                return 1;
+            }
+            var offCfg = new AppConfig { EnableErrorLog = false, ErrorLogDirectory = tmpLogDir };
+            if (ErrorLogService.LogFailure(offCfg, item, "Local NVIDIA", "ignored") is not null)
+            {
+                Console.WriteLine("[FAIL] ErrorLogService should skip when EnableErrorLog=false");
+                return 1;
+            }
+            Console.WriteLine("[TEST] Tolerant NAL recovery args & ErrorLogService OK");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpLogDir, true); } catch { }
+        }
+
         Console.WriteLine("[TEST] Priority, language, font & onboarding options OK");
         Console.WriteLine($"[TEST] StorageMode Portable={AppConfig.IsPortableMode} ConfigPath={AppConfig.DefaultConfigPath}");
         return 0;

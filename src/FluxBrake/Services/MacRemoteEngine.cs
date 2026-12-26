@@ -240,12 +240,12 @@ public static partial class MacRemoteEngine
 
         var macOutDir = GetPosixDirectory(macOutPath);
         var ext = cfg.OutputExtension.StartsWith('.') ? cfg.OutputExtension : "." + cfg.OutputExtension;
-        var tmpToken = Guid.NewGuid().ToString("N")[..6];
+        var tmpToken = Guid.NewGuid().ToString("N")[..8];
         var macTmpPath = cfg.WriteTempThenRename
             ? PosixCombine(macOutDir, $"{Path.GetFileNameWithoutExtension(macOutPath)}.fluxtmp.{tmpToken}{ext}")
             : macOutPath;
 
-        var remoteCmd = BuildRemoteEncodeCommand(item, cfg, macSrcPath, macTmpPath, macOutPath, macOutDir);
+        var remoteCmd = BuildRemoteEncodeCommand(item, cfg, macSrcPath, macTmpPath, macOutPath, macOutDir, tmpToken);
         var sw = Stopwatch.StartNew();
         item.State = QueueItemState.EncodingMac;
         item.ErrorMessage = string.Empty;
@@ -275,6 +275,7 @@ public static partial class MacRemoteEngine
         var lastError = string.Empty;
         var sawInfraError = false;
         var errLock = new object();
+        var tailLines = new Queue<string>();
 
         void HandleLine(string line)
         {
@@ -282,7 +283,20 @@ public static partial class MacRemoteEngine
                 return;
             var trimmed = line.Trim();
 
-            if (mac.Tool == "HandBrakeCLI")
+            if (trimmed.Contains("[Cache] Staging input", StringComparison.OrdinalIgnoreCase))
+            {
+                item.SpeedInfo = LocalizationManager.T("LocMacStageIn");
+            }
+            else if (trimmed.Contains("[Cache] Encoding on local SSD", StringComparison.OrdinalIgnoreCase))
+            {
+                item.SpeedInfo = LocalizationManager.T("LocMacStageLocalEnc");
+            }
+            else if (trimmed.Contains("[Cache] Uploading output", StringComparison.OrdinalIgnoreCase))
+            {
+                item.SpeedInfo = LocalizationManager.T("LocMacStageOut");
+                item.ProgressPercent = 99;
+            }
+            else if (mac.Tool == "HandBrakeCLI")
             {
                 var hm = HandBrakeProgressRegex().Match(trimmed);
                 if (hm.Success && double.TryParse(hm.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var pct))
@@ -327,10 +341,25 @@ public static partial class MacRemoteEngine
             }
             else if (trimmed.Contains("error", StringComparison.OrdinalIgnoreCase) ||
                      trimmed.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                     trimmed.Contains("invalid", StringComparison.OrdinalIgnoreCase) ||
                      trimmed.Contains("not found", StringComparison.OrdinalIgnoreCase))
             {
                 lock (errLock)
                     lastError = trimmed.Length > 180 ? trimmed[..180] : trimmed;
+            }
+
+            if (trimmed.Contains("error", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("invalid", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("corrupt", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("Fallback", StringComparison.OrdinalIgnoreCase))
+            {
+                lock (errLock)
+                {
+                    tailLines.Enqueue(trimmed.Length > 260 ? trimmed[..260] : trimmed);
+                    while (tailLines.Count > 12)
+                        tailLines.Dequeue();
+                }
             }
 
             onRawLine?.Invoke($"[Mac] {trimmed}");
@@ -346,7 +375,7 @@ public static partial class MacRemoteEngine
         {
             item.State = QueueItemState.Canceled;
             item.SpeedInfo = string.Empty;
-            _ = Task.Run(() => TryCleanupRemoteTempAsync(mac, macTmpPath));
+            _ = Task.Run(() => TryCleanupRemoteTempAsync(mac, macTmpPath, tmpToken));
             return MacTranscodeOutcome.ItemFailed;
         }
 
@@ -381,6 +410,10 @@ public static partial class MacRemoteEngine
         item.ErrorMessage = string.IsNullOrWhiteSpace(lastError) ? $"Mac SSH exit {proc.ExitCode}" : lastError;
         item.SpeedInfo = ShortenError(item.ErrorMessage);
 
+        List<string> macTail;
+        lock (errLock) macTail = tailLines.ToList();
+        ErrorLogService.LogFailure(cfg, item, "Remote Mac", item.ErrorMessage, macTail);
+
         var isInfra = sawInfraError || proc.ExitCode is 255 or 127;
         return isInfra ? MacTranscodeOutcome.InfraFailed : MacTranscodeOutcome.ItemFailed;
     }
@@ -391,30 +424,77 @@ public static partial class MacRemoteEngine
         string macSrcPath,
         string macTmpPath,
         string macOutPath,
-        string macOutDir)
+        string macOutDir,
+        string? jobToken = null)
     {
         var mac = cfg.MacRemote;
+        var token = string.IsNullOrWhiteSpace(jobToken) ? "job" : Regex.Replace(jobToken, @"[^a-zA-Z0-9_-]", "");
+        var srcExt = Path.GetExtension(macSrcPath);
+        if (string.IsNullOrWhiteSpace(srcExt) || srcExt.Length > 10) srcExt = ".mp4";
+        var outExt = cfg.OutputExtension.StartsWith('.') ? cfg.OutputExtension : "." + cfg.OutputExtension;
+
         var sb = new StringBuilder();
         sb.Append($"mkdir -p {ShellQuote(macOutDir)} && ");
 
         if (mac.Tool == "HandBrakeCLI")
         {
             if (string.IsNullOrWhiteSpace(mac.ToolPath))
-                sb.Append("BIN=''; for p in /opt/homebrew/bin/HandBrakeCLI /usr/local/bin/HandBrakeCLI \"$(command -v HandBrakeCLI 2>/dev/null)\"; do if [ -n \"$p\" ] && [ -x \"$p\" ]; then BIN=\"$p\"; break; fi; done; if [ -z \"$BIN\" ]; then echo 'ERROR: HandBrakeCLI not found on Mac' >&2; exit 127; fi; ");
+                sb.Append("BIN=''; for p in \"$HOME/.local/bin/HandBrakeCLI\" /opt/homebrew/bin/HandBrakeCLI /usr/local/bin/HandBrakeCLI \"$(command -v HandBrakeCLI 2>/dev/null)\"; do if [ -n \"$p\" ] && [ -x \"$p\" ]; then BIN=\"$p\"; break; fi; done; if [ -z \"$BIN\" ]; then echo 'ERROR: HandBrakeCLI not found on Mac' >&2; exit 127; fi; ");
             else
                 sb.Append($"BIN={ShellQuote(mac.ToolPath)}; ");
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(mac.ToolPath))
+                sb.Append("BIN=''; for p in /opt/homebrew/bin/ffmpeg /usr/local/bin/ffmpeg \"$(command -v ffmpeg 2>/dev/null)\"; do if [ -n \"$p\" ] && [ -x \"$p\" ]; then BIN=\"$p\"; break; fi; done; if [ -z \"$BIN\" ]; then echo 'ERROR: ffmpeg not found on Mac' >&2; exit 127; fi; ");
+            else
+                sb.Append($"BIN={ShellQuote(mac.ToolPath)}; ");
+        }
 
+        // Optional Mac local SSD staging pipeline (eliminates SMB state=U stalls & faststart double-write over Wi-Fi)
+        if (mac.UseLocalCache)
+        {
+            var cacheDir = $"/tmp/fluxbrake_cache/{token}";
+            sb.Append($"SRC_SMB={ShellQuote(macSrcPath)}; TMP_SMB={ShellQuote(macTmpPath)}; ");
+            sb.Append($"USE_CACHE=0; CACHE_DIR={ShellQuote(cacheDir)}; ");
+            sb.Append($"ENC_IN=\"$SRC_SMB\"; ENC_OUT=\"$TMP_SMB\"; ");
+            sb.Append("SRC_KB=$(du -sk \"$SRC_SMB\" 2>/dev/null | awk '{print $1+0}'); ");
+            sb.Append("FREE_KB=$(df -k /tmp 2>/dev/null | awk 'NR==2{print $4+0}'); ");
+            sb.Append("NEED_KB=$(( SRC_KB * 2 + 524288 )); ");
+            sb.Append($"if [ \"$SRC_KB\" -gt 0 ] && [ \"$FREE_KB\" -gt \"$NEED_KB\" ] && mkdir -p \"$CACHE_DIR\"; then ");
+            sb.Append("trap 'rm -rf \"$CACHE_DIR\"' EXIT INT TERM; ");
+            sb.Append("echo '[Cache] Staging input to Mac local SSD...'; ");
+            sb.Append($"if cp -f \"$SRC_SMB\" \"$CACHE_DIR/in{srcExt}\"; then ");
+            sb.Append($"USE_CACHE=1; ENC_IN=\"$CACHE_DIR/in{srcExt}\"; ENC_OUT=\"$CACHE_DIR/out{outExt}\"; ");
+            sb.Append("echo '[Cache] Encoding on local SSD...'; ");
+            sb.Append("else echo '[Cache Fallback] Copy to local SSD failed, encoding over SMB...'; rm -rf \"$CACHE_DIR\"; fi; ");
+            sb.Append("else echo '[Cache Fallback] Insufficient /tmp space, encoding directly over SMB...'; fi; ");
+        }
+        else
+        {
+            sb.Append($"SRC_SMB={ShellQuote(macSrcPath)}; TMP_SMB={ShellQuote(macTmpPath)}; ");
+            sb.Append($"ENC_IN=\"$SRC_SMB\"; ENC_OUT=\"$TMP_SMB\"; ");
+        }
+
+        string BuildHandBrakeInvocation(bool hwDecode)
+        {
             var format = cfg.OutputExtension.Equals(".mkv", StringComparison.OrdinalIgnoreCase) ? "av_mkv" : "av_mp4";
             var cmd = new List<string>
             {
                 "\"$BIN\"",
-                "-i", ShellQuote(macSrcPath),
-                "-o", ShellQuote(macTmpPath),
+                "-i", "\"$ENC_IN\"",
+                "-o", "\"$ENC_OUT\"",
                 "-f", format,
                 "-e", mac.VideoEncoder,
                 "-q", mac.Quality.ToString(CultureInfo.InvariantCulture),
                 "--encoder-preset", mac.Preset
             };
+
+            if (hwDecode)
+            {
+                cmd.Add("--enable-hw-decoding");
+                cmd.Add("videotoolbox");
+            }
 
             if (cfg.AvSync == "vfr") cmd.Add("--vfr");
             else if (cfg.AvSync == "forcecfr") cmd.Add("--cfr");
@@ -468,23 +548,48 @@ public static partial class MacRemoteEngine
             if (!string.IsNullOrWhiteSpace(mac.ExtraArgs))
                 cmd.Add(mac.ExtraArgs);
 
-            sb.Append(WrapWithMacPriority(string.Join(' ', cmd), mac.ProcessPriority));
+            return WrapWithMacPriority(string.Join(' ', cmd), mac.ProcessPriority);
         }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(mac.ToolPath))
-                sb.Append("BIN=''; for p in /opt/homebrew/bin/ffmpeg /usr/local/bin/ffmpeg \"$(command -v ffmpeg 2>/dev/null)\"; do if [ -n \"$p\" ] && [ -x \"$p\" ]; then BIN=\"$p\"; break; fi; done; if [ -z \"$BIN\" ]; then echo 'ERROR: ffmpeg not found on Mac' >&2; exit 127; fi; ");
-            else
-                sb.Append($"BIN={ShellQuote(mac.ToolPath)}; ");
 
+        string BuildFfmpegInvocation(bool hwDecode, bool zeroCopyScaleVt)
+        {
             var vCodec = mac.VideoEncoder == "vt_h264" ? "h264_videotoolbox" : "hevc_videotoolbox";
-            var cmd = new List<string>
+            var cmd = new List<string> { "\"$BIN\"", "-y", "-hide_banner" };
+
+            if (hwDecode)
             {
-                "\"$BIN\"", "-y", "-hide_banner",
-                "-i", ShellQuote(macSrcPath),
-                "-c:v", vCodec,
-                "-q:v", mac.Quality.ToString(CultureInfo.InvariantCulture)
-            };
+                cmd.Add("-hwaccel");
+                cmd.Add("videotoolbox");
+                if (zeroCopyScaleVt)
+                {
+                    cmd.Add("-hwaccel_output_format");
+                    cmd.Add("videotoolbox_vld");
+                }
+            }
+            else
+            {
+                cmd.Add("-fflags");
+                cmd.Add("+discardcorrupt+genpts");
+                cmd.Add("-err_detect");
+                cmd.Add("ignore_err");
+            }
+
+            cmd.Add("-i");
+            cmd.Add("\"$ENC_IN\"");
+            cmd.Add("-c:v");
+            cmd.Add(vCodec);
+            cmd.Add("-q:v");
+            cmd.Add(mac.Quality.ToString(CultureInfo.InvariantCulture));
+            cmd.Add("-allow_sw");
+            cmd.Add("0");
+            cmd.Add("-power_efficient");
+            cmd.Add("0");
+
+            if (mac.Preset == "speed")
+            {
+                cmd.Add("-prio_speed");
+                cmd.Add("1");
+            }
 
             if (mac.VideoEncoder == "vt_h265_10bit")
             {
@@ -505,7 +610,10 @@ public static partial class MacRemoteEngine
                 if (res.HasValue)
                 {
                     cmd.Add("-vf");
-                    cmd.Add(ShellQuote($"scale={res.Value.Width}:{res.Value.Height}"));
+                    var filter = (hwDecode && zeroCopyScaleVt)
+                        ? $"scale_vt=w={res.Value.Width}:h={res.Value.Height}"
+                        : $"scale={res.Value.Width}:{res.Value.Height}";
+                    cmd.Add(ShellQuote(filter));
                 }
             }
 
@@ -540,8 +648,45 @@ public static partial class MacRemoteEngine
             if (!string.IsNullOrWhiteSpace(mac.ExtraArgs))
                 cmd.Add(mac.ExtraArgs);
 
-            cmd.Add(ShellQuote(macTmpPath));
-            sb.Append(WrapWithMacPriority(string.Join(' ', cmd), mac.ProcessPriority));
+            cmd.Add("\"$ENC_OUT\"");
+            return WrapWithMacPriority(string.Join(' ', cmd), mac.ProcessPriority);
+        }
+
+        if (mac.Tool == "HandBrakeCLI")
+        {
+            if (mac.EnableHardwareDecode)
+            {
+                sb.Append("{ ");
+                sb.Append(BuildHandBrakeInvocation(hwDecode: true));
+                sb.Append(" || { RC=$?; [ \"$RC\" -eq 130 ] || [ \"$RC\" -eq 143 ] && exit \"$RC\"; echo '[Mac Fallback] VideoToolbox HW decode unsupported, retrying with SW decode + VT encode...'; rm -f \"$ENC_OUT\"; ");
+                sb.Append(BuildHandBrakeInvocation(hwDecode: false));
+                sb.Append("; }; }");
+            }
+            else
+            {
+                sb.Append(BuildHandBrakeInvocation(hwDecode: false));
+            }
+        }
+        else
+        {
+            if (mac.EnableHardwareDecode)
+            {
+                var useScaleVt = item.Rotation == 0;
+                sb.Append("{ ");
+                sb.Append(BuildFfmpegInvocation(hwDecode: true, zeroCopyScaleVt: useScaleVt));
+                sb.Append(" || { RC=$?; [ \"$RC\" -eq 130 ] || [ \"$RC\" -eq 143 ] && exit \"$RC\"; echo '[Mac Fallback] VideoToolbox HW decode/scale unsupported, retrying with SW decode + VT encode...'; rm -f \"$ENC_OUT\"; ");
+                sb.Append(BuildFfmpegInvocation(hwDecode: false, zeroCopyScaleVt: false));
+                sb.Append("; }; }");
+            }
+            else
+            {
+                sb.Append(BuildFfmpegInvocation(hwDecode: false, zeroCopyScaleVt: false));
+            }
+        }
+
+        if (mac.UseLocalCache)
+        {
+            sb.Append(" && if [ \"$USE_CACHE\" = \"1\" ]; then echo '[Cache] Uploading output back to SMB...'; cp -f \"$ENC_OUT\" \"$TMP_SMB\" || exit $?; fi");
         }
 
         if (cfg.WriteTempThenRename && macTmpPath != macOutPath)
@@ -593,11 +738,13 @@ public static partial class MacRemoteEngine
         return psi;
     }
 
-    private static async Task TryCleanupRemoteTempAsync(MacRemoteConfig mac, string macTmpPath)
+    private static async Task TryCleanupRemoteTempAsync(MacRemoteConfig mac, string macTmpPath, string? jobToken = null)
     {
         try
         {
-            var psi = CreateSshProcessStartInfo(mac, $"rm -f {ShellQuote(macTmpPath)}", connectTimeoutSec: 5);
+            var token = string.IsNullOrWhiteSpace(jobToken) ? string.Empty : Regex.Replace(jobToken, @"[^a-zA-Z0-9_-]", "");
+            var rmCache = string.IsNullOrEmpty(token) ? string.Empty : $" && rm -rf {ShellQuote($"/tmp/fluxbrake_cache/{token}")}";
+            var psi = CreateSshProcessStartInfo(mac, $"rm -f {ShellQuote(macTmpPath)}{rmCache}", connectTimeoutSec: 5);
             using var proc = Process.Start(psi);
             if (proc is not null)
                 await proc.WaitForExitAsync();
