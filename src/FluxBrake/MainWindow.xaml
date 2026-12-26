@@ -12,7 +12,7 @@
         Width="1120" Height="760"
         MinWidth="940" MinHeight="650"
         WindowStartupLocation="CenterScreen"
-        Background="{DynamicResource WindowBgBrush}"
+        Background="Transparent"
         Foreground="{DynamicResource TextPrimaryBrush}"
         AllowDrop="True"
         DragOver="Window_DragOver"
@@ -20,12 +20,15 @@
         Drop="Window_Drop"
         Closing="Window_Closing">
 
-    <Grid>
+    <Grid Background="#01000000">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
+
+        <!-- Translucent tint layer over Windows 11 DWM Acrylic backdrop -->
+        <Border x:Name="WindowTintLayer" Grid.RowSpan="3" Panel.ZIndex="-1" Background="{DynamicResource WindowBgBrush}" IsHitTestVisible="False"/>
 
         <!-- Ambient Liquid Glass glow orbs (pure vector radial gradients, zero text blur) -->
         <Grid Grid.RowSpan="3" Panel.ZIndex="0" IsHitTestVisible="False" ClipToBounds="True">
@@ -359,6 +362,28 @@
                                                      GroupName="ThemeChoice" Style="{StaticResource ThemeCardRadio}"
                                                      Checked="RbTheme_Checked"/>
                                     </StackPanel>
+                                    <Separator Margin="0,14,0,10"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="46"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{DynamicResource LocLblBgOpacity}"
+                                                   VerticalAlignment="Center" Margin="0,0,12,0"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <Slider Grid.Column="1" x:Name="SldBgOpacity" Minimum="35" Maximum="100"
+                                                TickFrequency="1" IsSnapToTickEnabled="True" Value="82"
+                                                ValueChanged="SldBgOpacity_ValueChanged" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="2" x:Name="LblBgOpacity" Text="82%" Width="42"
+                                                   TextAlignment="Right" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <Button Grid.Column="3" Content="{DynamicResource LocBtnResetOpacity}"
+                                                Click="BtnResetOpacity_Click" Padding="10,4" Margin="8,0,0,0"/>
+                                    </Grid>
+                                    <TextBlock Text="{DynamicResource LocHintBgOpacity}" Style="{StaticResource MutedText}"
+                                               TextWrapping="Wrap" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Border>
 

@@ -46,6 +46,7 @@ public sealed class MacRemoteConfig
 public sealed class AppConfig
 {
     public string Theme { get; set; } = "Dark";                  // Dark | Light
+    public int BackgroundOpacity { get; set; } = 82;             // 35..100 (Acrylic translucent below 100)
     public string Language { get; set; } = "auto";               // auto | zh-CN | en-US
     public string FontFamily { get; set; } = "auto";             // auto or installed font family name
     public string FontRendering { get; set; } = "display";       // display | ideal
@@ -219,6 +220,7 @@ public sealed class AppConfig
             FallbackAudioBitrateKbps = 160;
         if (AudioMixdown is not ("stereo" or "source"))
             AudioMixdown = "stereo";
+        BackgroundOpacity = Math.Clamp(BackgroundOpacity, 35, 100);
         if (ProcessPriority is not ("Idle" or "BelowNormal" or "Normal" or "AboveNormal" or "High"))
             ProcessPriority = "Idle";
 

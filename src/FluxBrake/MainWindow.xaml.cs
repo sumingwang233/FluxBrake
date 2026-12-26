@@ -46,7 +46,7 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) =>
         {
-            ThemeManager.ApplyTitleBarMode(this, !string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase));
+            ThemeManager.ApplyWindowBackdrop(this, !string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase), _config.BackgroundOpacity);
         };
 
         Loaded += async (_, _) =>
@@ -223,6 +223,8 @@ public partial class MainWindow : Window
     private void LoadConfigToUi()
     {
         SyncThemeUiOnly(_config.Theme);
+        SldBgOpacity.Value = _config.BackgroundOpacity;
+        LblBgOpacity.Text = $"{_config.BackgroundOpacity}%";
 
         CmbLanguage.SelectedValue = _config.Language;
         CmbFontFamily.SelectedValue = _config.FontFamily;
@@ -618,6 +620,23 @@ public partial class MainWindow : Window
         StatusBarText.Text = LocalizationManager.T("LocMsgFontApplied", LocalizationManager.T("LocFontAuto"));
     }
 
+    private void SldBgOpacity_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        var val = (int)Math.Round(e.NewValue);
+        if (LblBgOpacity is not null)
+            LblBgOpacity.Text = $"{val}%";
+        if (_isLoadingUi)
+            return;
+        _config.BackgroundOpacity = Math.Clamp(val, 35, 100);
+        ThemeManager.ApplyTheme(_config.Theme, this, _config.BackgroundOpacity);
+        try { _config.Save(); } catch { }
+    }
+
+    private void BtnResetOpacity_Click(object sender, RoutedEventArgs e)
+    {
+        SldBgOpacity.Value = 82;
+    }
+
     private void SldQvbr_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (LblQvbr is not null)
@@ -652,7 +671,7 @@ public partial class MainWindow : Window
     {
         var isLight = string.Equals(themeName, "Light", StringComparison.OrdinalIgnoreCase);
         _config.Theme = isLight ? "Light" : "Dark";
-        ThemeManager.ApplyTheme(_config.Theme, this);
+        ThemeManager.ApplyTheme(_config.Theme, this, _config.BackgroundOpacity);
 
         var prevLoading = _isLoadingUi;
         _isLoadingUi = true;

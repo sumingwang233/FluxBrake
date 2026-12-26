@@ -63,7 +63,7 @@ public partial class App : Application
 
         var cfg = AppConfig.Load();
         LocalizationManager.ApplyLanguage(cfg.Language);
-        ThemeManager.ApplyTheme(cfg.Theme);
+        ThemeManager.ApplyTheme(cfg.Theme, null, cfg.BackgroundOpacity);
         ThemeManager.ApplyFont(cfg.FontFamily, cfg.FontRendering);
 
         var win = new MainWindow(e.Args, cfg);
@@ -94,10 +94,18 @@ public partial class App : Application
         }
         Console.WriteLine("[TEST] LocalizationManager key parity & live switching OK");
 
-        ThemeManager.ApplyTheme("Dark");
-        ThemeManager.ApplyTheme("Light");
-        ThemeManager.ApplyTheme("Dark");
+        ThemeManager.ApplyTheme("Dark", null, 55);
+        ThemeManager.ApplyTheme("Light", null, 82);
+        ThemeManager.ApplyTheme("Dark", null, 100);
         ThemeManager.ApplyFont("auto", "display");
+        var opDef = new AppConfig(); opDef.Normalize();
+        var opLow = new AppConfig { BackgroundOpacity = 10 }; opLow.Normalize();
+        var opHigh = new AppConfig { BackgroundOpacity = 150 }; opHigh.Normalize();
+        if (opDef.BackgroundOpacity != 82 || opLow.BackgroundOpacity != 35 || opHigh.BackgroundOpacity != 100)
+        {
+            Console.WriteLine($"[FAIL] BackgroundOpacity clamp: def={opDef.BackgroundOpacity} low={opLow.BackgroundOpacity} high={opHigh.BackgroundOpacity}");
+            return 1;
+        }
         Console.WriteLine("[TEST] ThemeManager Dark/Light/Dark & Font OK");
 
         var (ok1, mapped1, err1) = MacRemoteEngine.MapWindowsToMacPath(

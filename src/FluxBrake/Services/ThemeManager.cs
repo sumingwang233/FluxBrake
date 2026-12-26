@@ -11,10 +11,26 @@ public static class ThemeManager
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwaCaptionColor = 35;
     private const int DwmwaTextColor = 36;
+    private const int DwmwaSystemBackdropType = 38;
     private const int DwmwcpRound = 2;
+    private const int DwmsbtNone = 1;
+    private const int DwmsbtTransientWindow = 3; // Acrylic
+    private const int DwmwaColorDefault = unchecked((int)0xFFFFFFFF);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Margins
+    {
+        public int Left;
+        public int Right;
+        public int Top;
+        public int Bottom;
+    }
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins pMarInset);
 
     private static readonly Dictionary<string, string> DarkPalette = new()
     {
@@ -92,10 +108,38 @@ public static class ThemeManager
         ["ChipBtnBgBrush"] = "#CCE2E8F0"
     };
 
+    private static readonly HashSet<string> ScaledSurfaceKeys =
+    [
+        "BgButtonBrush", "BgHoverBrush", "BgPressedBrush",
+        "BannerBgBrush", "BadgeBgBrush", "PreviewBgBrush", "TabSelectedBgBrush"
+    ];
+
     private static Color Hex(string hex) => (Color)ColorConverter.ConvertFromString(hex);
 
-    private static RadialGradientBrush MakeOrb(string centerHex, string midHex, string edgeHex)
+    private static Color WithAlpha(string rgbHex, byte a)
     {
+        var c = Hex(rgbHex);
+        return Color.FromArgb(a, c.R, c.G, c.B);
+    }
+
+    private static byte LerpByte(byte min, byte max, double f)
+        => (byte)Math.Clamp((int)Math.Round(min + (max - min) * f), 0, 255);
+
+    private static SolidColorBrush FrozenBrush(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
+    private static RadialGradientBrush MakeOrb(string centerHex, string midHex, string edgeHex, double scale)
+    {
+        Color ScaleA(string h)
+        {
+            var c = Hex(h);
+            return Color.FromArgb((byte)Math.Clamp((int)Math.Round(c.A * scale), 0, 255), c.R, c.G, c.B);
+        }
+
         var brush = new RadialGradientBrush
         {
             GradientOrigin = new Point(0.5, 0.5),
@@ -103,26 +147,52 @@ public static class ThemeManager
             RadiusX = 0.5,
             RadiusY = 0.5
         };
-        brush.GradientStops.Add(new GradientStop(Hex(centerHex), 0.0));
-        brush.GradientStops.Add(new GradientStop(Hex(midHex), 0.52));
+        brush.GradientStops.Add(new GradientStop(ScaleA(centerHex), 0.0));
+        brush.GradientStops.Add(new GradientStop(ScaleA(midHex), 0.52));
         brush.GradientStops.Add(new GradientStop(Hex(edgeHex), 1.0));
         brush.Freeze();
         return brush;
     }
 
-    public static void ApplyTheme(string themeName, Window? window = null)
+    public static void ApplyTheme(string themeName, Window? window = null, int backgroundOpacity = 82)
     {
         var isLight = string.Equals(themeName, "Light", StringComparison.OrdinalIgnoreCase);
         var palette = isLight ? LightPalette : DarkPalette;
+        var opacity = Math.Clamp(backgroundOpacity, 35, 100);
+        var isOpaque = opacity >= 100;
+        var t = (opacity - 35.0) / 65.0;
+        var gentleScale = 0.72 + 0.28 * t;
 
         if (Application.Current is not null)
         {
             var res = Application.Current.Resources;
             foreach (var (key, hex) in palette)
             {
-                var brush = new SolidColorBrush(Hex(hex));
-                brush.Freeze();
-                res[key] = brush;
+                var c = Hex(hex);
+                if (ScaledSurfaceKeys.Contains(key) && !isOpaque)
+                    c = Color.FromArgb((byte)Math.Clamp((int)Math.Round(c.A * gentleScale), 0, 255), c.R, c.G, c.B);
+                res[key] = FrozenBrush(c);
+            }
+
+            if (isLight)
+            {
+                res["GlassSurfaceBrush"] = FrozenBrush(WithAlpha("#FFFFFF", isOpaque ? (byte)235 : LerpByte(66, 200, t)));
+                res["BgPanelBrush"] = FrozenBrush(WithAlpha("#FFFFFF", isOpaque ? (byte)228 : LerpByte(58, 182, t)));
+                res["BgInputBrush"] = FrozenBrush(WithAlpha("#FFFFFF", isOpaque ? (byte)246 : LerpByte(175, 242, t)));
+                res["GridRowBrush"] = FrozenBrush(WithAlpha("#FFFFFF", isOpaque ? (byte)205 : LerpByte(40, 132, t)));
+                res["GridAltRowBrush"] = FrozenBrush(WithAlpha("#F1F5F9", isOpaque ? (byte)228 : LerpByte(60, 158, t)));
+                res["GridHeaderBrush"] = FrozenBrush(WithAlpha("#EBF1F7", isOpaque ? (byte)245 : LerpByte(108, 210, t)));
+                res["ConsoleBgBrush"] = FrozenBrush(WithAlpha("#F3F6FA", isOpaque ? (byte)242 : LerpByte(165, 235, t)));
+            }
+            else
+            {
+                res["GlassSurfaceBrush"] = FrozenBrush(WithAlpha("#1A212C", isOpaque ? (byte)230 : LerpByte(52, 188, t)));
+                res["BgPanelBrush"] = FrozenBrush(WithAlpha("#1E2530", isOpaque ? (byte)215 : LerpByte(48, 172, t)));
+                res["BgInputBrush"] = FrozenBrush(WithAlpha("#252E3C", isOpaque ? (byte)232 : LerpByte(145, 225, t)));
+                res["GridRowBrush"] = FrozenBrush(WithAlpha("#1A222D", isOpaque ? (byte)150 : LerpByte(26, 108, t)));
+                res["GridAltRowBrush"] = FrozenBrush(WithAlpha("#222B38", isOpaque ? (byte)185 : LerpByte(42, 134, t)));
+                res["GridHeaderBrush"] = FrozenBrush(WithAlpha("#1F2735", isOpaque ? (byte)238 : LerpByte(88, 198, t)));
+                res["ConsoleBgBrush"] = FrozenBrush(WithAlpha("#0F141B", isOpaque ? (byte)232 : LerpByte(145, 225, t)));
             }
 
             var winBg = new LinearGradientBrush
@@ -132,15 +202,17 @@ public static class ThemeManager
             };
             if (isLight)
             {
-                winBg.GradientStops.Add(new GradientStop(Hex("#EDF2F8"), 0.0));
-                winBg.GradientStops.Add(new GradientStop(Hex("#F5F8FC"), 0.48));
-                winBg.GradientStops.Add(new GradientStop(Hex("#E8F2F4"), 1.0));
+                var a = isOpaque ? (byte)255 : LerpByte(34, 188, t);
+                winBg.GradientStops.Add(new GradientStop(WithAlpha("#EDF2F8", a), 0.0));
+                winBg.GradientStops.Add(new GradientStop(WithAlpha("#F5F8FC", a), 0.48));
+                winBg.GradientStops.Add(new GradientStop(WithAlpha("#E8F2F4", a), 1.0));
             }
             else
             {
-                winBg.GradientStops.Add(new GradientStop(Hex("#0D1016"), 0.0));
-                winBg.GradientStops.Add(new GradientStop(Hex("#111722"), 0.5));
-                winBg.GradientStops.Add(new GradientStop(Hex("#0C1418"), 1.0));
+                var a = isOpaque ? (byte)255 : LerpByte(26, 180, t);
+                winBg.GradientStops.Add(new GradientStop(WithAlpha("#0D1016", a), 0.0));
+                winBg.GradientStops.Add(new GradientStop(WithAlpha("#111722", a), 0.5));
+                winBg.GradientStops.Add(new GradientStop(WithAlpha("#0C1418", a), 1.0));
             }
             winBg.Freeze();
             res["WindowBgBrush"] = winBg;
@@ -165,22 +237,23 @@ public static class ThemeManager
             sheen.Freeze();
             res["GlassSheenBrush"] = sheen;
 
+            var orbScale = isOpaque ? 1.0 : (0.60 + 0.40 * t);
             if (isLight)
             {
-                res["Orb1Brush"] = MakeOrb("#47FB923C", "#1DFDBA74", "#00FB923C");
-                res["Orb2Brush"] = MakeOrb("#4D38BDF8", "#207DD3FC", "#0038BDF8");
-                res["Orb3Brush"] = MakeOrb("#3F34D399", "#186EE7B7", "#0034D399");
+                res["Orb1Brush"] = MakeOrb("#47FB923C", "#1DFDBA74", "#00FB923C", orbScale);
+                res["Orb2Brush"] = MakeOrb("#4D38BDF8", "#207DD3FC", "#0038BDF8", orbScale);
+                res["Orb3Brush"] = MakeOrb("#3F34D399", "#186EE7B7", "#0034D399", orbScale);
             }
             else
             {
-                res["Orb1Brush"] = MakeOrb("#54F97316", "#22FB923C", "#00F97316");
-                res["Orb2Brush"] = MakeOrb("#570EA5E9", "#2238BDF8", "#000EA5E9");
-                res["Orb3Brush"] = MakeOrb("#4210B981", "#1A34D399", "#0010B981");
+                res["Orb1Brush"] = MakeOrb("#54F97316", "#22FB923C", "#00F97316", orbScale);
+                res["Orb2Brush"] = MakeOrb("#570EA5E9", "#2238BDF8", "#000EA5E9", orbScale);
+                res["Orb3Brush"] = MakeOrb("#4210B981", "#1A34D399", "#0010B981", orbScale);
             }
         }
 
         if (window is not null)
-            ApplyTitleBarMode(window, isDark: !isLight);
+            ApplyWindowBackdrop(window, isDark: !isLight, opacity);
     }
 
     public static void ApplyFont(string? fontSetting, string? renderingMode, Window? window = null)
@@ -201,25 +274,86 @@ public static class ThemeManager
         }
     }
 
-    public static void ApplyTitleBarMode(Window window, bool isDark)
+    public static void ApplyWindowBackdrop(Window window, bool isDark, int backgroundOpacity)
     {
         try
         {
             var hwnd = new WindowInteropHelper(window).Handle;
             if (hwnd == IntPtr.Zero)
                 return;
+
             var darkVal = isDark ? 1 : 0;
             _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref darkVal, sizeof(int));
 
             var roundVal = DwmwcpRound;
             _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref roundVal, sizeof(int));
 
+            var opacity = Math.Clamp(backgroundOpacity, 35, 100);
+            var hwndSource = HwndSource.FromHwnd(hwnd);
+            var opaqueColor = Hex(isDark ? "#0D1016" : "#EDF2F8");
+
             static int ToColorRef(string hex) { var c = Hex(hex); return c.R | (c.G << 8) | (c.B << 16); }
-            var capCol = ToColorRef(isDark ? "#0D1016" : "#EDF2F8");
-            _ = DwmSetWindowAttribute(hwnd, DwmwaCaptionColor, ref capCol, sizeof(int));
-            var txtCol = ToColorRef(isDark ? "#F4F7FB" : "#111827");
-            _ = DwmSetWindowAttribute(hwnd, DwmwaTextColor, ref txtCol, sizeof(int));
+
+            if (opacity < 100)
+            {
+                var backdrop = DwmsbtTransientWindow; // Acrylic
+                var hr = DwmSetWindowAttribute(hwnd, DwmwaSystemBackdropType, ref backdrop, sizeof(int));
+                if (hr == 0)
+                {
+                    if (hwndSource?.CompositionTarget is not null)
+                        hwndSource.CompositionTarget.BackgroundColor = Colors.Transparent;
+                    var m = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+                    _ = DwmExtendFrameIntoClientArea(hwnd, ref m);
+
+                    if (isDark)
+                    {
+                        var def = DwmwaColorDefault;
+                        _ = DwmSetWindowAttribute(hwnd, DwmwaCaptionColor, ref def, sizeof(int));
+                        _ = DwmSetWindowAttribute(hwnd, DwmwaTextColor, ref def, sizeof(int));
+                    }
+                    else
+                    {
+                        var capCol = ToColorRef("#EDF2F8");
+                        _ = DwmSetWindowAttribute(hwnd, DwmwaCaptionColor, ref capCol, sizeof(int));
+                        var txtCol = ToColorRef("#111827");
+                        _ = DwmSetWindowAttribute(hwnd, DwmwaTextColor, ref txtCol, sizeof(int));
+                    }
+
+                    window.Background = Brushes.Transparent;
+                    window.Opacity = 1.0;
+                }
+                else
+                {
+                    // Windows 10 graceful fallback
+                    var m = new Margins();
+                    _ = DwmExtendFrameIntoClientArea(hwnd, ref m);
+                    if (hwndSource?.CompositionTarget is not null)
+                        hwndSource.CompositionTarget.BackgroundColor = opaqueColor;
+                    window.Background = (Brush)(Application.Current?.Resources["BgWindowBrush"] ?? Brushes.Black);
+                    window.Opacity = Math.Clamp(0.65 + 0.35 * ((opacity - 35.0) / 65.0), 0.65, 1.0);
+                }
+            }
+            else
+            {
+                var backdrop = DwmsbtNone;
+                _ = DwmSetWindowAttribute(hwnd, DwmwaSystemBackdropType, ref backdrop, sizeof(int));
+                var m = new Margins();
+                _ = DwmExtendFrameIntoClientArea(hwnd, ref m);
+                if (hwndSource?.CompositionTarget is not null)
+                    hwndSource.CompositionTarget.BackgroundColor = opaqueColor;
+
+                var capCol = ToColorRef(isDark ? "#0D1016" : "#EDF2F8");
+                _ = DwmSetWindowAttribute(hwnd, DwmwaCaptionColor, ref capCol, sizeof(int));
+                var txtCol = ToColorRef(isDark ? "#F4F7FB" : "#111827");
+                _ = DwmSetWindowAttribute(hwnd, DwmwaTextColor, ref txtCol, sizeof(int));
+
+                window.Background = Brushes.Transparent;
+                window.Opacity = 1.0;
+            }
         }
         catch { }
     }
+
+    public static void ApplyTitleBarMode(Window window, bool isDark)
+        => ApplyWindowBackdrop(window, isDark, 100);
 }

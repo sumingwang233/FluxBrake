@@ -88,6 +88,9 @@
         <sys:String x:Key="LocCardThemeDesc">即时切换浅色与深色模式，并同步 Windows 标题栏样式。</sys:String>
         <sys:String x:Key="LocThemeDark">深色模式（推荐）</sys:String>
         <sys:String x:Key="LocThemeLight">浅色模式</sys:String>
+        <sys:String x:Key="LocLblBgOpacity">背景不透明度：</sys:String>
+        <sys:String x:Key="LocHintBgOpacity">Windows 11 下启用亚克力毛玻璃透底；调低更通透，100% 为纯不透明</sys:String>
+        <sys:String x:Key="LocBtnResetOpacity">默认</sys:String>
         <sys:String x:Key="LocCardLangFontTitle">语言与字体</sys:String>
         <sys:String x:Key="LocLblLanguage">界面语言</sys:String>
         <sys:String x:Key="LocLangAuto">跟随系统 (自动)</sys:String>

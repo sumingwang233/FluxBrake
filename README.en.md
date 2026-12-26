@@ -22,7 +22,7 @@
 
 ## Features
 
-- **Liquid Glass UI & smooth motion (v1.0.1)**: Translucent frosted glass panels over subtle radial ambient glows with tactile hover/press micro-interactions (adaptive Dark/Light modes while keeping ClearType typography razor sharp).
+- **Liquid Glass UI & smooth motion (v1.0.1)**: Windows 11 Acrylic translucent glass backdrop with a customizable opacity slider (`35%–100%`, default `82%` under **Settings → General & Appearance**), frosted panels, subtle radial ambient glows, and tactile hover/press micro-interactions (keeps ClearType typography razor sharp).
 - **Clean queue workspace & unified Settings center**: Single-row header with node switcher, circular Sun/Moon theme icon, and matching circular Gear Settings icon; live NVEncC/GPU status pill anchored at the bottom right.
 - **Built-in Quick Guide & Dual-Node Safeguards (v1.0.1)**: Includes a live readiness checklist, step-by-step Quick Guide, and smart top-of-queue alerts when `NVEncC64.exe` or remote Mac path mappings are missing. In Dual Parallel mode, unavailable Mac workers automatically trip a circuit breaker and re-queue items back to Local NVIDIA instead of failing the batch.
 - **Multi-language UI & Crisp Typography (v1.0.1)**: The installer auto-detects Windows display language (English, Simplified Chinese, Japanese, Korean, German, French, Spanish, Russian). Inside the app, switch live between **Follow System / 简体中文 / English**, enable **Display + ClearType** rendering by default, and pick any installed system font with live preview.
