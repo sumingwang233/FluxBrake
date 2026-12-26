@@ -46,6 +46,8 @@ public sealed class QueueItem : INotifyPropertyChanged
     }
 
     public required string SourcePath { get; init; }
+    public long QueueOrder { get; set; }
+    public event Action<QueueItem>? StateChanged;
     public string FileName => Path.GetFileName(SourcePath);
     public string SourceDirectory => Path.GetDirectoryName(SourcePath) ?? string.Empty;
     public string ParentFolderName { get; init; } = string.Empty;
@@ -158,7 +160,6 @@ public sealed class QueueItem : INotifyPropertyChanged
 
     public string SpeedBadgeKind => State switch
     {
-        QueueItemState.Failed => "error",
         QueueItemState.Paused => "paused",
         QueueItemState.Completed => "done",
         QueueItemState.Skipped => "skipped",
@@ -175,9 +176,11 @@ public sealed class QueueItem : INotifyPropertyChanged
         _ => "idle"
     };
 
-    public bool HasSpeedBadge => !string.IsNullOrWhiteSpace(SpeedInfo) || State == QueueItemState.Failed;
+    public bool IsFailed => State == QueueItemState.Failed;
+    public string? SourceNameTooltip => IsFailed && !string.IsNullOrWhiteSpace(ErrorMessage) ? ErrorMessage : null;
+    public bool HasSpeedBadge => State != QueueItemState.Failed && !string.IsNullOrWhiteSpace(SpeedInfo);
     public bool HasErrorBadge => State == QueueItemState.Failed && (!string.IsNullOrWhiteSpace(ErrorMessage) || !string.IsNullOrWhiteSpace(SpeedInfo));
-    public string SpeedTooltip => !string.IsNullOrWhiteSpace(ErrorMessage) ? ErrorMessage : SpeedInfo;
+    public string SpeedTooltip => SpeedInfo;
 
     public string OutputPath
     {
@@ -200,7 +203,10 @@ public sealed class QueueItem : INotifyPropertyChanged
             {
                 _state = value;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(IsFailed));
+                OnPropertyChanged(nameof(SourceNameTooltip));
                 NotifySpeedVisuals();
+                StateChanged?.Invoke(this);
             }
             Status = LocalizationManager.FormatState(value);
         }
@@ -239,7 +245,16 @@ public sealed class QueueItem : INotifyPropertyChanged
     public string ErrorMessage
     {
         get => _errorMessage;
-        set { if (_errorMessage != value) { _errorMessage = value; OnPropertyChanged(); NotifySpeedVisuals(); } }
+        set
+        {
+            if (_errorMessage != value)
+            {
+                _errorMessage = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(SourceNameTooltip));
+                NotifySpeedVisuals();
+            }
+        }
     }
 
     public bool IsProbed { get; set; }

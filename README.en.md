@@ -22,7 +22,8 @@
 
 ## Features
 
-- **Liquid Glass UI & smooth motion (v1.0.1)**: Windows 11 Acrylic translucent glass backdrop with a customizable opacity slider (`35%–100%`, default `82%` under **Settings → General & Appearance**), frosted panels, subtle radial ambient glows, and tactile hover/press micro-interactions (keeps ClearType typography razor sharp).
+- **System Tray Background Mode, Real-Time Sorting, Size-Aware Dual Dispatch & FFmpeg NAL Rescue (v1.0.5)**: Adds a native **Windows System Tray icon** (left/double-click to restore, right-click Show / Pause-Resume / Exit) with a first-close dialog letting you choose **Run in Background** or **Exit** and save your default preference under **Settings → General**. Adds a HandBrake-style **When queue finishes** action selector under **Settings → General** (Do nothing / Send notification / Shut down / Sleep / Hibernate / Lock screen / Quit FluxBrake, with a 30-second cancelable countdown before power or quit actions). Fixes the bug where bottom status text stayed stuck on "Paused" after resuming, and removes the redundant **Pause After Current** button. Simplifies the queue (drops Source Spec and Output Path columns, removes error pills from the Speed / Time column), highlights failed filenames in red with hover error tooltips, and keeps items live-sorted (**Failed → Active → Remaining by insertion order**). Simplifies the console label to **Live Output**, reorganizes Settings to **Setup Guide (default) / General / Presets / Output (now including Performance & Safety) / Scan / Remote Mac**, and strips redundant parenthetical hints from Settings labels. Adds an optional **Automatically delete source file after success** toggle under **Settings → Output** (default off; safely deletes only when encoding succeeds and the output file exists, is non-empty, and differs from the source path, for both Local and Remote Mac). Adds **size-aware Dual Parallel scheduling** (largest files go to Local NVIDIA first; smallest files go to Remote Mac cache for faster SMB staging). When all three local `NVEncC64` passes fail on severe corrupt packets (`Error splitting the input into NAL units.`), FluxBrake automatically runs a GPU rescue pass via local `ffmpeg` (`-fflags +discardcorrupt+genpts -err_detect ignore_err -max_error_rate 1.0` + `hevc_nvenc`/`h264_nvenc`), and adds `-max_error_rate 1.0` to Mac `ffmpeg` SW fallback.
+- **Liquid Glass UI & smooth motion (v1.0.1)**: Windows 11 Acrylic translucent glass backdrop with a customizable opacity slider (`35%–100%`, default `82%` under **Settings → General**), frosted panels, subtle radial ambient glows, and tactile hover/press micro-interactions (keeps ClearType typography razor sharp).
 - **Clean queue workspace & unified Settings center**: Single-row header with node switcher, circular Sun/Moon theme icon, and matching circular Gear Settings icon; live NVEncC/GPU status pill anchored at the bottom right.
 - **Built-in Quick Guide & Dual-Node Safeguards (v1.0.1)**: Includes a live readiness checklist, step-by-step Quick Guide, and smart top-of-queue alerts when `NVEncC64.exe` or remote Mac path mappings are missing. In Dual Parallel mode, unavailable Mac workers automatically trip a circuit breaker and re-queue items back to Local NVIDIA instead of failing the batch.
 - **UI Performance Overhaul & True Pause/Resume (v1.0.4)**: Coalesces live console output on a `250 ms` background timer (zero TextBox updates while collapsed, Undo disabled), throttles queue progress updates to `200 ms` with change-only badge notifications, enables fixed `38px` row height + recycling row/column virtualization on `DataGrid` (removing `SizeChanged` geometry clipping), and debounces `queue.json` persistence asynchronously on a background thread. Adds a true **Pause / Resume** button (freezes active local `NVEncC` via `NtSuspendProcess` and remote Mac process trees via `SIGSTOP`/`SIGCONT` while preserving exact frame progress), renames **Pause After** to **Pause After Current** with live active-job status, and checks drain-pause before dequeuing in every worker loop.
@@ -35,12 +36,12 @@
 
 ## Installation
 
-Download `v1.0.4` from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
+Download `v1.0.5` from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
 
 | Package | Use Case | Config Location |
 | :--- | :--- | :--- |
-| `FluxBrake-1.0.4-win-x64-Setup.exe` | Standard Windows installer (auto-detects OS language, Start Menu & optional desktop shortcut) | `%APPDATA%\FluxBrake\config.json` |
-| `FluxBrake-1.0.4-win-x64-Portable.zip` | Extract-and-run portable edition (`portable.mode`) | `config.json` beside `FluxBrake.exe` |
+| `FluxBrake-1.0.5-win-x64-Setup.exe` | Standard Windows installer (auto-detects OS language, Start Menu & optional desktop shortcut) | `%APPDATA%\FluxBrake\config.json` |
+| `FluxBrake-1.0.5-win-x64-Portable.zip` | Extract-and-run portable edition (`portable.mode`) | `config.json` beside `FluxBrake.exe` |
 
 Both packages are **self-contained** (.NET runtime included).
 
@@ -48,7 +49,7 @@ Both packages are **self-contained** (.NET runtime included).
 
 Third-party binaries are intentionally not bundled:
 
-- **NVEncC64.exe (required for local GPU encoding)**: Click the top-right **Gear icon → General & Appearance** and choose **Download Latest NVEncC (x64)** to pull from `rigaya/NVEnc`, or browse to an existing binary.
+- **NVEncC64.exe (required for local GPU encoding)**: Click the top-right **Gear icon → General** and choose **Download Latest NVEncC** to pull from `rigaya/NVEnc`, or browse to an existing binary.
 - **ffprobe.exe (optional, recommended)**: Place in `bin\` or add to `PATH` to inspect resolution, rotation, and audio streams before encoding.
 
 ## Building from Source

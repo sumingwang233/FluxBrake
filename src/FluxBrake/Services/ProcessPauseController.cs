@@ -17,7 +17,6 @@ public sealed class ProcessPauseController
 
     private readonly object _lock = new();
     private volatile bool _isInstantPaused;
-    private volatile bool _isDrainPauseRequested;
     private int _activeLocalCount;
     private int _activeMacCount;
     private TaskCompletionSource _resumeTcs = CreateCompletedTcs();
@@ -26,19 +25,6 @@ public sealed class ProcessPauseController
     private readonly Dictionary<string, (MacRemoteConfig Mac, QueueItem Item, QueueItemState PrevState)> _macJobs = new(StringComparer.Ordinal);
 
     public bool IsInstantPaused => _isInstantPaused;
-
-    public bool IsDrainPauseRequested
-    {
-        get => _isDrainPauseRequested;
-        set
-        {
-            if (_isDrainPauseRequested != value)
-            {
-                _isDrainPauseRequested = value;
-                StateChanged?.Invoke();
-            }
-        }
-    }
 
     public int ActiveLocalCount => Volatile.Read(ref _activeLocalCount);
     public int ActiveMacCount => Volatile.Read(ref _activeMacCount);

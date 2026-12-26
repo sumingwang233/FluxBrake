@@ -75,10 +75,6 @@
                     <Button x:Name="BtnInstantPause" Content="{DynamicResource LocBtnPauseNow}" Visibility="Collapsed"
                             Click="BtnInstantPause_Click" MinWidth="74" Height="32" Padding="12,4" Margin="0,0,8,0"
                             ToolTip="{DynamicResource LocTipPauseNow}"/>
-                    <ToggleButton x:Name="BtnPauseAfter" Content="{DynamicResource LocBtnPauseAfter}" Visibility="Collapsed"
-                                  Checked="BtnPauseAfter_Changed" Unchecked="BtnPauseAfter_Changed"
-                                  Height="32" Padding="12,4" Margin="0,0,8,0"
-                                  ToolTip="{DynamicResource LocTipPauseAfter}"/>
                     <Button x:Name="BtnStop" Content="{DynamicResource LocBtnStop}" Style="{StaticResource StopButton}"
                             Click="BtnStop_Click" IsEnabled="False" Visibility="Collapsed"
                             MinWidth="68" Height="32" Padding="12,4" Margin="0,0,10,0"/>
@@ -229,9 +225,22 @@
                         </DataGrid.ContextMenu>
                         <DataGrid.Columns>
                             <DataGridCheckBoxColumn Header="{DynamicResource LocColSelect}" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="42"/>
-                            <DataGridTextColumn Header="{DynamicResource LocColSource}" Binding="{Binding FileName}" IsReadOnly="True" Width="195"/>
-                            <DataGridTextColumn Header="{DynamicResource LocColSpec}" Binding="{Binding MediaInfoSummary}" IsReadOnly="True" Width="148"/>
-                            <DataGridTextColumn Header="{DynamicResource LocColOutput}" Binding="{Binding OutputPath}" IsReadOnly="True" Width="*"/>
+                            <DataGridTemplateColumn Header="{DynamicResource LocColSource}" Width="*">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock x:Name="SourceNameTxt" Text="{Binding FileName}"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                   ToolTip="{Binding SourceNameTooltip}"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsFailed}" Value="True">
+                                                <Setter TargetName="SourceNameTxt" Property="Foreground" Value="#EF4444"/>
+                                                <Setter TargetName="SourceNameTxt" Property="FontWeight" Value="SemiBold"/>
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn Header="{DynamicResource LocColStatus}" Binding="{Binding Status}" IsReadOnly="True" Width="110"/>
                             <DataGridTemplateColumn Header="{DynamicResource LocColProgress}" Width="122">
                                 <DataGridTemplateColumn.CellTemplate>
@@ -250,7 +259,7 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="{DynamicResource LocColSpeedError}" Width="195">
+                            <DataGridTemplateColumn Header="{DynamicResource LocColSpeedTime}" Width="195">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Border x:Name="SpeedPill" CornerRadius="6" Padding="7,2" Margin="0,2"
@@ -304,15 +313,6 @@
                                             <DataTrigger Binding="{Binding SpeedBadgeKind}" Value="canceled">
                                                 <Setter TargetName="SpeedPill" Property="Background" Value="#1A94A3B8"/>
                                                 <Setter TargetName="SpeedTxt" Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding SpeedBadgeKind}" Value="error">
-                                                <Setter TargetName="SpeedPill" Property="Background" Value="#24EF4444"/>
-                                                <Setter TargetName="SpeedPill" Property="BorderBrush" Value="#55EF4444"/>
-                                                <Setter TargetName="SpeedPill" Property="BorderThickness" Value="0.8"/>
-                                                <Setter TargetName="SpeedDot" Property="Visibility" Value="Visible"/>
-                                                <Setter TargetName="SpeedDot" Property="Fill" Value="#EF4444"/>
-                                                <Setter TargetName="SpeedTxt" Property="Foreground" Value="#DC2626"/>
-                                                <Setter TargetName="SpeedTxt" Property="FontWeight" Value="SemiBold"/>
                                             </DataTrigger>
                                         </DataTemplate.Triggers>
                                     </DataTemplate>
@@ -433,10 +433,10 @@
 
                         <StackPanel>
                             <TextBlock Text="{DynamicResource LocSettingsTitle}" Style="{StaticResource SectionTitle}" Margin="14,0,0,12"/>
-                            <RadioButton x:Name="NavGeneral" Content="{DynamicResource LocNavGeneral}" Tag="general"
+                            <RadioButton x:Name="NavGuide" Content="{DynamicResource LocNavGuide}" Tag="guide"
                                          GroupName="SettingsNav" Style="{StaticResource SettingsNavButton}"
                                          IsChecked="True" Checked="SettingsNav_Checked"/>
-                            <RadioButton x:Name="NavGuide" Content="{DynamicResource LocNavGuide}" Tag="guide"
+                            <RadioButton x:Name="NavGeneral" Content="{DynamicResource LocNavGeneral}" Tag="general"
                                          GroupName="SettingsNav" Style="{StaticResource SettingsNavButton}"
                                          Checked="SettingsNav_Checked"/>
                             <RadioButton x:Name="NavVideo" Content="{DynamicResource LocNavVideo}" Tag="video"
@@ -460,8 +460,46 @@
                     <Grid MaxWidth="820" HorizontalAlignment="Left">
 
                         <!-- Section 1: General, Appearance, Language & Font -->
-                        <StackPanel x:Name="SettingsPanelGeneral" Visibility="Visible"><StackPanel.RenderTransform><TranslateTransform Y="0"/></StackPanel.RenderTransform>
+                        <StackPanel x:Name="SettingsPanelGeneral" Visibility="Collapsed"><StackPanel.RenderTransform><TranslateTransform Y="0"/></StackPanel.RenderTransform>
                             <TextBlock Text="{DynamicResource LocSecGeneralTitle}" Style="{StaticResource SectionTitle}"/>
+
+                            <Border Style="{StaticResource CardBorder}">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource LocCardWindowTitle}" Style="{StaticResource SubHeader}"/>
+                                    <Grid Margin="0,2,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="125"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource LocLblCloseBehavior}" VerticalAlignment="Center" Margin="0,4"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CmbCloseBehavior" SelectedValuePath="Tag" Margin="0,4"
+                                                  SelectionChanged="ConfigControl_Changed">
+                                            <ComboBoxItem Content="{DynamicResource LocCloseAsk}" Tag="ask"/>
+                                            <ComboBoxItem Content="{DynamicResource LocCloseTray}" Tag="minimize_to_tray"/>
+                                            <ComboBoxItem Content="{DynamicResource LocCloseExit}" Tag="exit"/>
+                                        </ComboBox>
+
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource LocLblWhenDone}" VerticalAlignment="Center" Margin="0,4"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <ComboBox Grid.Row="1" Grid.Column="1" x:Name="CmbWhenDone" SelectedValuePath="Tag" Margin="0,4"
+                                                  SelectionChanged="ConfigControl_Changed">
+                                            <ComboBoxItem Content="{DynamicResource LocWhenDoneNone}" Tag="none"/>
+                                            <ComboBoxItem Content="{DynamicResource LocWhenDoneNotify}" Tag="notify"/>
+                                            <ComboBoxItem Content="{DynamicResource LocWhenDoneShutdown}" Tag="shutdown"/>
+                                            <ComboBoxItem Content="{DynamicResource LocWhenDoneSleep}" Tag="sleep"/>
+                                            <ComboBoxItem Content="{DynamicResource LocWhenDoneHibernate}" Tag="hibernate"/>
+                                            <ComboBoxItem Content="{DynamicResource LocWhenDoneLock}" Tag="lock"/>
+                                            <ComboBoxItem Content="{DynamicResource LocWhenDoneQuit}" Tag="quit"/>
+                                        </ComboBox>
+                                    </Grid>
+                                    <TextBlock Text="{DynamicResource LocHintCloseBehavior}" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
 
                             <Border Style="{StaticResource CardBorder}">
                                 <StackPanel>
@@ -613,7 +651,7 @@
                         </StackPanel>
 
                         <!-- Section 2: Quick Guide & Live Readiness Checklist -->
-                        <StackPanel x:Name="SettingsPanelGuide" Visibility="Collapsed"><StackPanel.RenderTransform><TranslateTransform Y="0"/></StackPanel.RenderTransform>
+                        <StackPanel x:Name="SettingsPanelGuide" Visibility="Visible"><StackPanel.RenderTransform><TranslateTransform Y="0"/></StackPanel.RenderTransform>
                             <TextBlock Text="{DynamicResource LocSecGuideTitle}" Style="{StaticResource SectionTitle}"/>
 
                             <Border Style="{StaticResource CardBorder}">
@@ -703,8 +741,8 @@
 
                                     <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource LocLblCodec}" VerticalAlignment="Center" Margin="0,6" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                     <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CmbCodec" SelectedValuePath="Tag" SelectionChanged="ConfigControl_Changed" Margin="0,6">
-                                        <ComboBoxItem Content="H.265 / HEVC (NVENC)" Tag="hevc"/>
-                                        <ComboBoxItem Content="H.264 / AVC (NVENC)" Tag="h264"/>
+                                        <ComboBoxItem Content="H.265 / HEVC" Tag="hevc"/>
+                                        <ComboBoxItem Content="H.264 / AVC" Tag="h264"/>
                                     </ComboBox>
 
                                     <TextBlock Grid.Row="0" Grid.Column="3" Text="{DynamicResource LocLblPreset}" VerticalAlignment="Center" Margin="0,6" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -787,7 +825,7 @@
                                     <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource LocLblAudioBitrate}" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                     <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBox x:Name="TxtAudioBitrate" Width="80" TextChanged="ConfigControl_Changed"/>
-                                        <TextBlock Text="kbps (AAC)" Style="{StaticResource MutedText}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="kbps" Style="{StaticResource MutedText}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                     </StackPanel>
 
                                     <TextBlock Grid.Row="1" Grid.Column="3" Text="{DynamicResource LocLblAudioMixdown}" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -884,9 +922,36 @@
                                     </Border>
                                 </StackPanel>
                             </Border>
+
+                            <Border Style="{StaticResource CardBorder}">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource LocCardPerfTitle}" Style="{StaticResource SubHeader}"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,10" VerticalAlignment="Center">
+                                        <TextBlock Text="{DynamicResource LocLblWinPriority}" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <ComboBox x:Name="CmbPriority" SelectedValuePath="Tag" Width="340" SelectionChanged="ConfigControl_Changed">
+                                            <ComboBoxItem Content="{DynamicResource LocPriIdle}" Tag="Idle"/>
+                                            <ComboBoxItem Content="{DynamicResource LocPriBelow}" Tag="BelowNormal"/>
+                                            <ComboBoxItem Content="{DynamicResource LocPriNormal}" Tag="Normal"/>
+                                            <ComboBoxItem Content="{DynamicResource LocPriAbove}" Tag="AboveNormal"/>
+                                            <ComboBoxItem Content="{DynamicResource LocPriHigh}" Tag="High"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10" VerticalAlignment="Center">
+                                        <TextBlock Text="{DynamicResource LocLblLocalConcurrency}" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <ComboBox x:Name="CmbLocalConcurrency" SelectedValuePath="Tag" Width="340" SelectionChanged="ConfigControl_Changed">
+                                            <ComboBoxItem Content="{DynamicResource LocConc1}" Tag="1"/>
+                                            <ComboBoxItem Content="{DynamicResource LocConc2}" Tag="2"/>
+                                            <ComboBoxItem Content="{DynamicResource LocConc3}" Tag="3"/>
+                                            <ComboBoxItem Content="{DynamicResource LocConc4}" Tag="4"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <CheckBox x:Name="ChkTempWrite" Content="{DynamicResource LocChkTempWrite}" Click="ConfigControl_Changed"/>
+                                    <CheckBox x:Name="ChkDeleteSource" Content="{DynamicResource LocChkDeleteSource}" Click="ConfigControl_Changed" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
 
-                        <!-- Section 5: Scan & Performance -->
+                        <!-- Section 5: Scan -->
                         <StackPanel x:Name="SettingsPanelScan" Visibility="Collapsed"><StackPanel.RenderTransform><TranslateTransform Y="0"/></StackPanel.RenderTransform>
                             <TextBlock Text="{DynamicResource LocSecScanTitle}" Style="{StaticResource SectionTitle}"/>
 
@@ -921,32 +986,6 @@
 
                                     <TextBlock Text="{DynamicResource LocLblIncludedExt}" Margin="0,0,0,4" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                     <TextBox x:Name="TxtIncludedExt" TextChanged="ConfigControl_Changed"/>
-                                </StackPanel>
-                            </Border>
-
-                            <Border Style="{StaticResource CardBorder}">
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource LocCardPerfTitle}" Style="{StaticResource SubHeader}"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,10" VerticalAlignment="Center">
-                                        <TextBlock Text="{DynamicResource LocLblWinPriority}" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <ComboBox x:Name="CmbPriority" SelectedValuePath="Tag" Width="340" SelectionChanged="ConfigControl_Changed">
-                                            <ComboBoxItem Content="{DynamicResource LocPriIdle}" Tag="Idle"/>
-                                            <ComboBoxItem Content="{DynamicResource LocPriBelow}" Tag="BelowNormal"/>
-                                            <ComboBoxItem Content="{DynamicResource LocPriNormal}" Tag="Normal"/>
-                                            <ComboBoxItem Content="{DynamicResource LocPriAbove}" Tag="AboveNormal"/>
-                                            <ComboBoxItem Content="{DynamicResource LocPriHigh}" Tag="High"/>
-                                        </ComboBox>
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10" VerticalAlignment="Center">
-                                        <TextBlock Text="{DynamicResource LocLblLocalConcurrency}" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <ComboBox x:Name="CmbLocalConcurrency" SelectedValuePath="Tag" Width="340" SelectionChanged="ConfigControl_Changed">
-                                            <ComboBoxItem Content="{DynamicResource LocConc1}" Tag="1"/>
-                                            <ComboBoxItem Content="{DynamicResource LocConc2}" Tag="2"/>
-                                            <ComboBoxItem Content="{DynamicResource LocConc3}" Tag="3"/>
-                                            <ComboBoxItem Content="{DynamicResource LocConc4}" Tag="4"/>
-                                        </ComboBox>
-                                    </StackPanel>
-                                    <CheckBox x:Name="ChkTempWrite" Content="{DynamicResource LocChkTempWrite}" Click="ConfigControl_Changed"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -1059,7 +1098,7 @@
                                         <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource LocLblMacTool}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                         <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CmbMacTool" SelectedValuePath="Tag" SelectionChanged="ConfigControl_Changed" Margin="0,5">
                                             <ComboBoxItem Content="HandBrakeCLI" Tag="HandBrakeCLI"/>
-                                            <ComboBoxItem Content="ffmpeg (VideoToolbox)" Tag="ffmpeg"/>
+                                            <ComboBoxItem Content="ffmpeg" Tag="ffmpeg"/>
                                         </ComboBox>
 
                                         <TextBlock Grid.Row="0" Grid.Column="3" Text="{DynamicResource LocLblMacToolPath}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>

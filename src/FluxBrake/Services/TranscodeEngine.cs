@@ -23,6 +23,15 @@ public static partial class TranscodeEngine
     [GeneratedRegex(@"remain\s+([\d:]+)", RegexOptions.IgnoreCase)]
     private static partial Regex RemainRegex();
 
+    [GeneratedRegex(@"fps=\s*([\d.]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex FfmpegFpsRegex();
+
+    [GeneratedRegex(@"time=(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)", RegexOptions.IgnoreCase)]
+    private static partial Regex FfmpegTimeRegex();
+
+    [GeneratedRegex(@"speed=\s*([\d.]+x)", RegexOptions.IgnoreCase)]
+    private static partial Regex FfmpegSpeedRegex();
+
     public static string? FindNVEncC(AppConfig? cfg = null)
     {
         if (!string.IsNullOrWhiteSpace(cfg?.NvencPath) && File.Exists(cfg.NvencPath))
@@ -221,6 +230,81 @@ public static partial class TranscodeEngine
         return args;
     }
 
+    public static List<string> BuildFfmpegNvencRescueArguments(
+        QueueItem item,
+        AppConfig cfg,
+        string outputFilePath)
+    {
+        var vCodec = string.Equals(cfg.VideoCodec, "h264", StringComparison.OrdinalIgnoreCase)
+            ? "h264_nvenc"
+            : "hevc_nvenc";
+        var isMp4 = cfg.OutputExtension.Equals(".mp4", StringComparison.OrdinalIgnoreCase);
+
+        var args = new List<string>
+        {
+            "-y",
+            "-hide_banner",
+            "-fflags", "+discardcorrupt+genpts",
+            "-err_detect", "ignore_err",
+            "-i", item.SourcePath,
+            "-max_error_rate", "1.0",
+            "-map", "0:v:0"
+        };
+
+        if (item.AudioCount == 0 && item.ProbeSucceeded)
+        {
+            args.Add("-an");
+        }
+        else
+        {
+            args.AddRange([
+                "-map", "0:a?",
+                "-c:a", "aac",
+                "-b:a", $"{cfg.FallbackAudioBitrateKbps}k"
+            ]);
+            if (cfg.AudioMixdown == "stereo")
+                args.AddRange(["-ac", "2"]);
+        }
+
+        args.AddRange([
+            "-c:v", vCodec,
+            "-preset", cfg.Preset.ToLowerInvariant(),
+            "-rc", "vbr",
+            "-cq", cfg.Qvbr.ToString("0.#", CultureInfo.InvariantCulture),
+            "-b:v", "0"
+        ]);
+
+        if (cfg.OutputDepth == 10 && !string.Equals(cfg.VideoCodec, "h264", StringComparison.OrdinalIgnoreCase))
+            args.AddRange(["-profile:v", "main10", "-pix_fmt", "p010le"]);
+        else
+            args.AddRange(["-pix_fmt", "yuv420p"]);
+
+        if (!string.Equals(cfg.VideoCodec, "h264", StringComparison.OrdinalIgnoreCase) && isMp4)
+            args.AddRange(["-tag:v", "hvc1"]);
+
+        if (cfg.AvSync == "vfr")
+            args.AddRange(["-fps_mode", "vfr"]);
+        else if (cfg.AvSync == "forcecfr")
+            args.AddRange(["-fps_mode", "cfr"]);
+
+        if (cfg.LimitResolution && cfg.MaxWidth > 0 && cfg.MaxHeight > 0)
+        {
+            var filter = !cfg.AllowUpscaling
+                ? $"scale=w=min(iw\\,{cfg.MaxWidth}):h=min(ih\\,{cfg.MaxHeight}):force_original_aspect_ratio=decrease:force_divisible_by=2"
+                : $"scale=w={cfg.MaxWidth}:h={cfg.MaxHeight}:force_original_aspect_ratio=decrease:force_divisible_by=2";
+            args.AddRange(["-vf", filter]);
+        }
+
+        if (!cfg.CopyChapters)
+            args.AddRange(["-map_chapters", "-1"]);
+
+        if (cfg.FastStart && isMp4)
+            args.AddRange(["-movflags", "+faststart"]);
+
+        args.Add(outputFilePath);
+        return args;
+    }
+
     public static async Task<bool> TranscodeItemAsync(
         QueueItem item,
         AppConfig cfg,
@@ -232,9 +316,9 @@ public static partial class TranscodeEngine
         var nvencExe = FindNVEncC(cfg);
         if (nvencExe is null)
         {
-            item.State = QueueItemState.Failed;
             item.ErrorMessage = LocalizationManager.T("LocMsgNvencMissing");
-            item.SpeedInfo = ShortenError(item.ErrorMessage);
+            item.SpeedInfo = string.Empty;
+            item.State = QueueItemState.Failed;
             return false;
         }
 
@@ -338,6 +422,30 @@ public static partial class TranscodeEngine
             }
         }
 
+        if (exitCode != 0)
+        {
+            var ffmpegExe = MediaProbeService.FindFfmpeg(cfg);
+            if (ffmpegExe is not null)
+            {
+                TryDeleteFile(tmpPath);
+                CaptureTail(LocalizationManager.T("LocMsgFfmpegRescueFallback"));
+                item.ProgressPercent = 0;
+                var (ffExit, ffError) = await RunFfmpegNvencRescueAsync(ffmpegExe, item, cfg, tmpPath, CaptureTail, ct, pauseCtrl);
+
+                if (ct.IsCancellationRequested)
+                {
+                    TryDeleteFile(cfg.WriteTempThenRename ? tmpPath : null);
+                    item.State = QueueItemState.Canceled;
+                    item.SpeedInfo = string.Empty;
+                    return false;
+                }
+
+                exitCode = ffExit;
+                if (!string.IsNullOrWhiteSpace(ffError))
+                    lastError = ffError;
+            }
+        }
+
         if (exitCode == 0 && File.Exists(tmpPath) && new FileInfo(tmpPath).Length > 0)
         {
             if (cfg.WriteTempThenRename)
@@ -357,17 +465,115 @@ public static partial class TranscodeEngine
             {
                 item.SizeSummary = PathNamingService.FormatBytes(outBytes);
             }
+            var (_, deleteMsg) = PathNamingService.TryDeleteSourceAfterSuccess(item.SourcePath, finalPath, cfg.DeleteSourceAfterSuccess);
+            if (!string.IsNullOrWhiteSpace(deleteMsg))
+                onRawLine?.Invoke(deleteMsg);
             return true;
         }
 
         TryDeleteFile(cfg.WriteTempThenRename ? tmpPath : null);
-        item.State = QueueItemState.Failed;
         item.ErrorMessage = string.IsNullOrWhiteSpace(lastError) ? $"NVEncC exit {exitCode}" : lastError;
-        item.SpeedInfo = ShortenError(item.ErrorMessage);
+        item.SpeedInfo = string.Empty;
+        item.State = QueueItemState.Failed;
         List<string> snapshot;
         lock (tailLock) snapshot = tailLines.ToList();
         ErrorLogService.LogFailure(cfg, item, $"Local NVIDIA ({cfg.ProcessPriority})", item.ErrorMessage, snapshot);
         return false;
+    }
+
+    private static async Task<(int ExitCode, string LastError)> RunFfmpegNvencRescueAsync(
+        string ffmpegExe,
+        QueueItem item,
+        AppConfig cfg,
+        string outputPath,
+        Action<string>? onRawLine,
+        CancellationToken ct,
+        ProcessPauseController? pauseCtrl = null)
+    {
+        item.State = QueueItemState.EncodingSw;
+        var args = BuildFfmpegNvencRescueArguments(item, cfg, outputPath);
+        var sw = Stopwatch.StartNew();
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = ffmpegExe,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        foreach (var a in args)
+            psi.ArgumentList.Add(a);
+
+        using var proc = new Process { StartInfo = psi };
+        proc.Start();
+
+        try { proc.PriorityClass = ParsePriority(cfg.ProcessPriority); } catch { }
+        pauseCtrl?.RegisterLocalProcess(proc, item);
+
+        using var reg = ct.Register(() =>
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+        });
+
+        var lastError = string.Empty;
+        var errLock = new object();
+
+        void HandleLine(string line)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                return;
+            var trimmed = line.Trim();
+            var hasPct = false;
+            var pct = item.ProgressPercent;
+            var tm = FfmpegTimeRegex().Match(trimmed);
+            if (tm.Success && item.DurationSeconds > 0)
+            {
+                var h = int.Parse(tm.Groups[1].Value, CultureInfo.InvariantCulture);
+                var m = int.Parse(tm.Groups[2].Value, CultureInfo.InvariantCulture);
+                var s = double.Parse(tm.Groups[3].Value, CultureInfo.InvariantCulture);
+                var cur = h * 3600 + m * 60 + s;
+                pct = cur / item.DurationSeconds * 100.0;
+                hasPct = true;
+            }
+            var fm = FfmpegFpsRegex().Match(trimmed);
+            var sm = FfmpegSpeedRegex().Match(trimmed);
+            var parts = new List<string>();
+            if (fm.Success) parts.Add($"{fm.Groups[1].Value} fps");
+            if (sm.Success) parts.Add(sm.Groups[1].Value);
+            if (hasPct || parts.Count > 0)
+                item.UpdateLiveProgress(pct, parts.Count > 0 ? string.Join(" · ", parts) : null);
+
+            if (trimmed.Contains("error", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("invalid", StringComparison.OrdinalIgnoreCase))
+            {
+                lock (errLock)
+                    lastError = trimmed.Length > 180 ? trimmed[..180] : trimmed;
+            }
+
+            onRawLine?.Invoke($"[FFmpeg Rescue] {trimmed}");
+        }
+
+        try
+        {
+            await Task.WhenAll(
+                PumpStreamLinesAsync(proc.StandardOutput, HandleLine),
+                PumpStreamLinesAsync(proc.StandardError, HandleLine));
+            await proc.WaitForExitAsync(CancellationToken.None);
+        }
+        finally
+        {
+            pauseCtrl?.UnregisterLocalProcess(proc);
+        }
+        sw.Stop();
+
+        if (proc.ExitCode == 0 && !ct.IsCancellationRequested)
+            item.UpdateLiveProgress(100, LocalizationManager.T("LocMsgLocalElapsed", sw.Elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture)), force: true);
+
+        return (proc.ExitCode, lastError);
     }
 
     private static async Task<(int ExitCode, string LastError)> RunNVEncCAttemptAsync(
@@ -526,9 +732,6 @@ public static partial class TranscodeEngine
         "High" => ProcessPriorityClass.High,
         _ => ProcessPriorityClass.Normal
     };
-
-    private static string ShortenError(string msg)
-        => msg.Length <= 68 ? msg : msg[..65] + "...";
 
     private static int MakeEven(int v) => (v % 2 == 0) ? v : v - 1;
     private static int MakeEvenDown(int v) => v - (v % 2);

@@ -249,9 +249,10 @@ public partial class App : Application
         }
         visItem.State = QueueItemState.Failed;
         visItem.ErrorMessage = "codec error";
-        if (visItem.SpeedBadgeKind != "error" || !visItem.HasErrorBadge || visItem.SpeedTooltip != "codec error")
+        visItem.SpeedInfo = string.Empty;
+        if (!visItem.IsFailed || visItem.HasSpeedBadge || visItem.SourceNameTooltip != "codec error" || visItem.SpeedBadgeKind == "error")
         {
-            Console.WriteLine($"[FAIL] QueueItem error badge: kind={visItem.SpeedBadgeKind}");
+            Console.WriteLine($"[FAIL] QueueItem failed state mismatch: isFailed={visItem.IsFailed} hasSpeed={visItem.HasSpeedBadge} tip={visItem.SourceNameTooltip} kind={visItem.SpeedBadgeKind}");
             return 1;
         }
         visItem.State = QueueItemState.Paused;
@@ -401,7 +402,7 @@ public partial class App : Application
             try { Directory.Delete(tmpLogDir, true); } catch { }
         }
 
-        // Test ProcessPauseController gate, drain flag & Mac recursive signal command
+        // Test ProcessPauseController gate & Mac recursive signal command
         var pc = new ProcessPauseController();
         if (!pc.WaitIfPausedAsync(CancellationToken.None).IsCompleted)
         {
@@ -413,12 +414,6 @@ public partial class App : Application
         if (waitTask.IsCompleted)
         {
             Console.WriteLine("[FAIL] WaitIfPausedAsync must block while paused");
-            return 1;
-        }
-        pc.IsDrainPauseRequested = true;
-        if (!pc.IsDrainPauseRequested)
-        {
-            Console.WriteLine("[FAIL] IsDrainPauseRequested did not stick");
             return 1;
         }
         pc.SetInstantPausedAsync(false).GetAwaiter().GetResult();
@@ -434,7 +429,255 @@ public partial class App : Application
             Console.WriteLine($"[FAIL] Unexpected Mac signal command: {sigStop}");
             return 1;
         }
-        Console.WriteLine("[TEST] ProcessPauseController gate, drain flag & Mac signal cmd OK");
+        Console.WriteLine("[TEST] ProcessPauseController gate & Mac signal cmd OK");
+
+        // Test CloseBehavior normalization
+        var cbDef = new AppConfig(); cbDef.Normalize();
+        var cbTray = new AppConfig { CloseBehavior = "minimize_to_tray" }; cbTray.Normalize();
+        var cbExit = new AppConfig { CloseBehavior = "exit" }; cbExit.Normalize();
+        var cbBad = new AppConfig { CloseBehavior = "invalid" }; cbBad.Normalize();
+        if (cbDef.CloseBehavior != "ask" || cbTray.CloseBehavior != "minimize_to_tray" || cbExit.CloseBehavior != "exit" || cbBad.CloseBehavior != "ask")
+        {
+            Console.WriteLine($"[FAIL] CloseBehavior clamp: def={cbDef.CloseBehavior} tray={cbTray.CloseBehavior} exit={cbExit.CloseBehavior} bad={cbBad.CloseBehavior}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] AppConfig.CloseBehavior normalization OK");
+
+        // Test QueueOrderingService live sorting (Failed -> Active -> Rest by QueueOrder)
+        var qObs = new System.Collections.ObjectModel.ObservableCollection<QueueItem>();
+        var qi1 = new QueueItem { SourcePath = @"D:\v\1.mp4", QueueOrder = 1, State = QueueItemState.Waiting };
+        var qi2 = new QueueItem { SourcePath = @"D:\v\2.mp4", QueueOrder = 2, State = QueueItemState.Waiting };
+        var qi3 = new QueueItem { SourcePath = @"D:\v\3.mp4", QueueOrder = 3, State = QueueItemState.Waiting };
+        var qi4 = new QueueItem { SourcePath = @"D:\v\4.mp4", QueueOrder = 4, State = QueueItemState.Waiting };
+        qObs.Add(qi1); qObs.Add(qi2); qObs.Add(qi3); qObs.Add(qi4);
+        qi3.State = QueueItemState.EncodingHw; QueueOrderingService.MoveToSortedPosition(qObs, qi3);
+        qi4.State = QueueItemState.Failed; QueueOrderingService.MoveToSortedPosition(qObs, qi4);
+        qi2.State = QueueItemState.Completed; QueueOrderingService.MoveToSortedPosition(qObs, qi2);
+        if (!ReferenceEquals(qObs[0], qi4) || !ReferenceEquals(qObs[1], qi3) || !ReferenceEquals(qObs[2], qi1) || !ReferenceEquals(qObs[3], qi2))
+        {
+            Console.WriteLine($"[FAIL] QueueOrderingService order: {string.Join(',', qObs.Select(x => x.FileName))}");
+            return 1;
+        }
+        qi4.State = QueueItemState.Waiting; QueueOrderingService.MoveToSortedPosition(qObs, qi4);
+        if (!ReferenceEquals(qObs[0], qi3) || !ReferenceEquals(qObs[3], qi4))
+        {
+            Console.WriteLine($"[FAIL] QueueOrderingService retry restore order: {string.Join(',', qObs.Select(x => x.FileName))}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] QueueOrderingService priority sorting & restore OK");
+
+        // Test DualParallelScheduler (Local largest-first, Mac smallest-first, unmapped routed local, requeue local)
+        var sSmall1 = new QueueItem { SourcePath = @"D:\v\s1.mp4", QueueOrder = 1, InputBytes = 100_000_000 };
+        var sSmall2 = new QueueItem { SourcePath = @"D:\v\s2.mp4", QueueOrder = 2, InputBytes = 300_000_000 };
+        var sUnmap = new QueueItem { SourcePath = @"F:\v\unmap.mp4", QueueOrder = 3, InputBytes = 50_000_000 };
+        var sBig1 = new QueueItem { SourcePath = @"D:\v\b1.mp4", QueueOrder = 4, InputBytes = 2_000_000_000 };
+        var sBig2 = new QueueItem { SourcePath = @"D:\v\b2.mp4", QueueOrder = 5, InputBytes = 5_000_000_000 };
+        var sched = new DualParallelScheduler([sSmall1, sSmall2, sUnmap, sBig1, sBig2]);
+        if (!sched.TryTakeForLocal(out var l1) || !ReferenceEquals(l1, sBig2))
+        {
+            Console.WriteLine($"[FAIL] DualParallelScheduler local 1st expected b2, got {l1?.FileName}");
+            return 1;
+        }
+        if (!sched.TryTakeForMac(it => it.SourcePath.StartsWith(@"D:\", StringComparison.OrdinalIgnoreCase), out var m1) || !ReferenceEquals(m1, sSmall1))
+        {
+            Console.WriteLine($"[FAIL] DualParallelScheduler mac 1st expected s1 (skipping unmapped F:), got {m1?.FileName}");
+            return 1;
+        }
+        if (!sched.TryTakeForLocal(out var l2) || !ReferenceEquals(l2, sBig1))
+        {
+            Console.WriteLine($"[FAIL] DualParallelScheduler local 2nd expected b1, got {l2?.FileName}");
+            return 1;
+        }
+        if (!sched.TryTakeForMac(it => it.SourcePath.StartsWith(@"D:\", StringComparison.OrdinalIgnoreCase), out var m2) || !ReferenceEquals(m2, sSmall2))
+        {
+            Console.WriteLine($"[FAIL] DualParallelScheduler mac 2nd expected s2, got {m2?.FileName}");
+            return 1;
+        }
+        sched.ReturnToLocalOnly(m2!);
+        QueueItem? l3 = null;
+        QueueItem? l4 = null;
+        if (!sched.TryTakeForLocal(out l3) || !ReferenceEquals(l3, m2) || !sched.TryTakeForLocal(out l4) || !ReferenceEquals(l4, sUnmap) || !sched.IsEmpty)
+        {
+            Console.WriteLine($"[FAIL] DualParallelScheduler requeue/drain failed: l3={l3?.FileName} l4={l4?.FileName} empty={sched.IsEmpty}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] DualParallelScheduler size-aware dispatch & unmapped routing OK");
+
+        // Test FFmpeg NVENC corrupt-NAL rescue command generation
+        var rescueArgs = TranscodeEngine.BuildFfmpegNvencRescueArguments(item, cfg, @"D:\Out\demo.mp4");
+        var rescueJoined = string.Join(' ', rescueArgs);
+        if (!rescueJoined.Contains("-fflags +discardcorrupt+genpts") ||
+            !rescueJoined.Contains("-err_detect ignore_err") ||
+            !rescueJoined.Contains("-max_error_rate 1.0") ||
+            !rescueJoined.Contains("hevc_nvenc") ||
+            !rescueJoined.Contains("-rc vbr") ||
+            !rescueJoined.Contains("-cq ") ||
+            !rescueJoined.Contains("-fps_mode vfr") ||
+            !rescueJoined.Contains(@"scale=w=min(iw\,1280):h=min(ih\,720):force_original_aspect_ratio=decrease:force_divisible_by=2") ||
+            !rescueJoined.Contains("-movflags +faststart"))
+        {
+            Console.WriteLine($"[FAIL] Unexpected FFmpeg rescue args: {rescueJoined}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] TranscodeEngine FFmpeg NVENC rescue args OK");
+
+        // Test TryDeleteSourceAfterSuccess safety checks
+        if (new AppConfig().DeleteSourceAfterSuccess)
+        {
+            Console.WriteLine("[FAIL] DeleteSourceAfterSuccess must default to false");
+            return 1;
+        }
+        var tmpDelDir = Path.Combine(Path.GetTempPath(), $"fb_deltest_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDelDir);
+        try
+        {
+            var srcDel = Path.Combine(tmpDelDir, "src.mp4");
+            var outMissing = Path.Combine(tmpDelDir, "missing.mp4");
+            var outEmpty = Path.Combine(tmpDelDir, "empty.mp4");
+            var outOk = Path.Combine(tmpDelDir, "out.mp4");
+            File.WriteAllText(srcDel, "source-bytes");
+            File.WriteAllBytes(outEmpty, []);
+            File.WriteAllText(outOk, "encoded-bytes");
+
+            if (PathNamingService.TryDeleteSourceAfterSuccess(srcDel, outOk, enabled: false).Deleted || !File.Exists(srcDel))
+            {
+                Console.WriteLine("[FAIL] TryDeleteSourceAfterSuccess deleted when disabled");
+                return 1;
+            }
+            if (PathNamingService.TryDeleteSourceAfterSuccess(srcDel, srcDel, enabled: true).Deleted || !File.Exists(srcDel))
+            {
+                Console.WriteLine("[FAIL] TryDeleteSourceAfterSuccess deleted same-path source");
+                return 1;
+            }
+            if (PathNamingService.TryDeleteSourceAfterSuccess(srcDel, outMissing, enabled: true).Deleted || !File.Exists(srcDel))
+            {
+                Console.WriteLine("[FAIL] TryDeleteSourceAfterSuccess deleted when output missing");
+                return 1;
+            }
+            if (PathNamingService.TryDeleteSourceAfterSuccess(srcDel, outEmpty, enabled: true).Deleted || !File.Exists(srcDel))
+            {
+                Console.WriteLine("[FAIL] TryDeleteSourceAfterSuccess deleted when output empty");
+                return 1;
+            }
+            var (deletedOk, deletedMsg) = PathNamingService.TryDeleteSourceAfterSuccess(srcDel, outOk, enabled: true);
+            if (!deletedOk || File.Exists(srcDel) || string.IsNullOrWhiteSpace(deletedMsg))
+            {
+                Console.WriteLine($"[FAIL] TryDeleteSourceAfterSuccess failed valid cleanup: deleted={deletedOk} exists={File.Exists(srcDel)} msg={deletedMsg}");
+                return 1;
+            }
+            Console.WriteLine("[TEST] PathNamingService TryDeleteSourceAfterSuccess safety checks OK");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDelDir, true); } catch { }
+        }
+
+        // Test PostQueueActionService normalization, countdown flags, localized labels & command construction (never executes power actions)
+        if (new AppConfig().QueueCompletedAction != "none")
+        {
+            Console.WriteLine("[FAIL] QueueCompletedAction must default to 'none'");
+            return 1;
+        }
+        string[] validActions = ["none", "notify", "shutdown", "sleep", "hibernate", "lock", "quit"];
+        foreach (var act in validActions)
+        {
+            if (PostQueueActionService.NormalizeAction($"  {act.ToUpperInvariant()} ") != act)
+            {
+                Console.WriteLine($"[FAIL] PostQueueActionService.NormalizeAction failed for {act}");
+                return 1;
+            }
+            var expectedCountdown = act is not ("none" or "notify");
+            if (PostQueueActionService.RequiresCountdown(act) != expectedCountdown)
+            {
+                Console.WriteLine($"[FAIL] PostQueueActionService.RequiresCountdown mismatch for {act}");
+                return 1;
+            }
+            foreach (var lang in new[] { "zh-CN", "en-US" })
+            {
+                LocalizationManager.ApplyLanguage(lang);
+                var disp = PostQueueActionService.GetActionDisplayName(act);
+                if (string.IsNullOrWhiteSpace(disp) || disp.StartsWith("LocWhenDone", StringComparison.Ordinal))
+                {
+                    Console.WriteLine($"[FAIL] PostQueueActionService display name missing for {act} in {lang}: {disp}");
+                    return 1;
+                }
+            }
+        }
+        LocalizationManager.ApplyLanguage("zh-CN");
+        var badActCfg = new AppConfig { QueueCompletedAction = "invalid_action" };
+        badActCfg.Normalize();
+        if (badActCfg.QueueCompletedAction != "none")
+        {
+            Console.WriteLine($"[FAIL] Invalid QueueCompletedAction should normalize to 'none', got {badActCfg.QueueCompletedAction}");
+            return 1;
+        }
+        var sdPsi = PostQueueActionService.BuildShutdownStartInfo();
+        if (!string.Equals(sdPsi.FileName, "shutdown.exe", StringComparison.OrdinalIgnoreCase) ||
+            !sdPsi.ArgumentList.SequenceEqual(["/s", "/t", "0"]))
+        {
+            Console.WriteLine($"[FAIL] Unexpected shutdown command: {sdPsi.FileName} {string.Join(' ', sdPsi.ArgumentList)}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] PostQueueActionService normalization, countdown & command OK");
+
+        // Test Settings parenthesis audit (both zh-CN and en-US, excluding the 4 whitelisted groups)
+        HashSet<string> parenAllow =
+        [
+            "LocEngineNvencFound",
+            "LocEngineFfprobeFound",
+            "LocHintPathTokens",
+            "LocHintNameTokens",
+            "LocLblIncludedExt"
+        ];
+        bool IsSettingsKey(string k) =>
+            k.StartsWith("LocNav", StringComparison.Ordinal) ||
+            k.StartsWith("LocSec", StringComparison.Ordinal) ||
+            k.StartsWith("LocCard", StringComparison.Ordinal) ||
+            k.StartsWith("LocTheme", StringComparison.Ordinal) ||
+            k.StartsWith("LocClose", StringComparison.Ordinal) ||
+            k.StartsWith("LocWhenDone", StringComparison.Ordinal) ||
+            k.StartsWith("LocHint", StringComparison.Ordinal) ||
+            k.StartsWith("LocLbl", StringComparison.Ordinal) ||
+            k.StartsWith("LocLang", StringComparison.Ordinal) ||
+            k.StartsWith("LocFont", StringComparison.Ordinal) ||
+            k.StartsWith("LocRender", StringComparison.Ordinal) ||
+            k.StartsWith("LocEngine", StringComparison.Ordinal) ||
+            k.StartsWith("LocConfigLabel", StringComparison.Ordinal) ||
+            k.StartsWith("LocChk", StringComparison.Ordinal) ||
+            k.StartsWith("LocPrivacyNote", StringComparison.Ordinal) ||
+            k.StartsWith("LocPreset", StringComparison.Ordinal) ||
+            k.StartsWith("LocSync", StringComparison.Ordinal) ||
+            k.StartsWith("LocMix", StringComparison.Ordinal) ||
+            k.StartsWith("LocConflict", StringComparison.Ordinal) ||
+            k.StartsWith("LocExt", StringComparison.Ordinal) ||
+            k.StartsWith("LocPri", StringComparison.Ordinal) ||
+            k.StartsWith("LocConc", StringComparison.Ordinal) ||
+            k.StartsWith("LocMacConc", StringComparison.Ordinal) ||
+            k.StartsWith("LocMacEnc", StringComparison.Ordinal) ||
+            k.StartsWith("LocMacPre", StringComparison.Ordinal) ||
+            k.StartsWith("LocMacPri", StringComparison.Ordinal) ||
+            k.StartsWith("LocNoteMacScale", StringComparison.Ordinal) ||
+            k.StartsWith("LocTipMacUser", StringComparison.Ordinal) ||
+            k.StartsWith("LocTipErrorLogDir", StringComparison.Ordinal) ||
+            k == "LocBtnDownloadNvenc" ||
+            k == "LocConsoleExpander";
+        foreach (var lang in new[] { "zh-CN", "en-US" })
+        {
+            LocalizationManager.ApplyLanguage(lang);
+            foreach (var k in LocalizationManager.DefaultChineseMap.Keys)
+            {
+                if (!IsSettingsKey(k) || parenAllow.Contains(k) || k.StartsWith("LocGuide", StringComparison.Ordinal))
+                    continue;
+                var val = LocalizationManager.T(k);
+                if (val.Contains('(') || val.Contains(')') || val.Contains('（') || val.Contains('）'))
+                {
+                    Console.WriteLine($"[FAIL] Unexpected parentheses in {lang} key '{k}': {val}");
+                    return 1;
+                }
+            }
+        }
+        LocalizationManager.ApplyLanguage("zh-CN");
+        Console.WriteLine("[TEST] Settings parenthesis audit (zh-CN & en-US) OK");
 
         Console.WriteLine("[TEST] Priority, language, font & onboarding options OK");
         Console.WriteLine($"[TEST] StorageMode Portable={AppConfig.IsPortableMode} ConfigPath={AppConfig.DefaultConfigPath}");

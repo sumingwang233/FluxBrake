@@ -189,9 +189,9 @@ public static partial class MacRemoteEngine
         var (ready, reason) = ValidateConfig(mac);
         if (!ready)
         {
-            item.State = QueueItemState.Failed;
             item.ErrorMessage = reason;
-            item.SpeedInfo = ShortenError(reason);
+            item.SpeedInfo = string.Empty;
+            item.State = QueueItemState.Failed;
             return MacTranscodeOutcome.InfraFailed;
         }
 
@@ -218,18 +218,18 @@ public static partial class MacRemoteEngine
         var (srcOk, macSrcPath, srcErr) = MapWindowsToMacPath(item.SourcePath, mac.WindowsSourcePrefix, mac.MacSourcePrefix);
         if (!srcOk)
         {
-            item.State = QueueItemState.Failed;
             item.ErrorMessage = srcErr;
-            item.SpeedInfo = ShortenError(srcErr);
+            item.SpeedInfo = string.Empty;
+            item.State = QueueItemState.Failed;
             return MacTranscodeOutcome.InfraFailed;
         }
 
         var (outOk, macOutPath, outErr) = MapWindowsToMacPath(finalWinPath, mac.WindowsOutputPrefix, mac.MacOutputPrefix);
         if (!outOk)
         {
-            item.State = QueueItemState.Failed;
             item.ErrorMessage = outErr;
-            item.SpeedInfo = ShortenError(outErr);
+            item.SpeedInfo = string.Empty;
+            item.State = QueueItemState.Failed;
             return MacTranscodeOutcome.InfraFailed;
         }
 
@@ -262,9 +262,9 @@ public static partial class MacRemoteEngine
         }
         catch (Exception ex)
         {
-            item.State = QueueItemState.Failed;
             item.ErrorMessage = LocalizationManager.T("LocMsgMacSshStartErr", ex.Message);
-            item.SpeedInfo = ShortenError(item.ErrorMessage);
+            item.SpeedInfo = string.Empty;
+            item.State = QueueItemState.Failed;
             return MacTranscodeOutcome.InfraFailed;
         }
 
@@ -415,12 +415,15 @@ public static partial class MacRemoteEngine
                 }
             }
             catch { }
+            var (_, deleteMsg) = PathNamingService.TryDeleteSourceAfterSuccess(item.SourcePath, finalWinPath, cfg.DeleteSourceAfterSuccess);
+            if (!string.IsNullOrWhiteSpace(deleteMsg))
+                onRawLine?.Invoke(deleteMsg);
             return MacTranscodeOutcome.Success;
         }
 
-        item.State = QueueItemState.Failed;
         item.ErrorMessage = string.IsNullOrWhiteSpace(lastError) ? $"Mac SSH exit {proc.ExitCode}" : lastError;
-        item.SpeedInfo = ShortenError(item.ErrorMessage);
+        item.SpeedInfo = string.Empty;
+        item.State = QueueItemState.Failed;
 
         List<string> macTail;
         lock (errLock) macTail = tailLines.ToList();
@@ -590,6 +593,11 @@ public static partial class MacRemoteEngine
 
             cmd.Add("-i");
             cmd.Add("\"$ENC_IN\"");
+            if (!hwDecode)
+            {
+                cmd.Add("-max_error_rate");
+                cmd.Add("1.0");
+            }
             cmd.Add("-c:v");
             cmd.Add(vCodec);
             cmd.Add("-q:v");
@@ -812,9 +820,6 @@ public static partial class MacRemoteEngine
         if (sb.Length > 0)
             onLine(sb.ToString());
     }
-
-    private static string ShortenError(string msg)
-        => msg.Length <= 68 ? msg : msg[..65] + "...";
 
     private static string ShellQuote(string value)
         => "'" + value.Replace("'", "'\\''") + "'";

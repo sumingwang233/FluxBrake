@@ -27,6 +27,12 @@ public partial class MainWindow : Window
     private bool _isDragActive;
     private string _alertTargetSection = "guide";
     private string _lastGpuBanner = string.Empty;
+    private string _activeOverallStatusText = string.Empty;
+    private string _activeStatusBarText = string.Empty;
+    private long _nextQueueOrder;
+    private bool _forceExit;
+    private bool _shownTrayBalloon;
+    private TrayIconService? _trayIcon;
     private CancellationTokenSource? _cts;
     private ProcessPauseController? _pauseCtrl;
     private readonly object _consoleLock = new();
@@ -70,6 +76,9 @@ public partial class MainWindow : Window
         _isLoadingUi = false;
 
         ThemeManager.ApplyFont(_config.FontFamily, _config.FontRendering, this);
+        _trayIcon = new TrayIconService(Dispatcher, RestoreFromTray, TogglePauseFromTray, ExitFromTray);
+        if (Application.Current is not null)
+            Application.Current.SessionEnding += (_, _) => _forceExit = true;
         RefreshAllLocalizedUi();
 
         SourceInitialized += (_, _) =>
@@ -253,6 +262,8 @@ public partial class MainWindow : Window
     private void LoadConfigToUi()
     {
         SyncThemeUiOnly(_config.Theme);
+        CmbCloseBehavior.SelectedValue = _config.CloseBehavior;
+        CmbWhenDone.SelectedValue = _config.QueueCompletedAction;
         SldBgOpacity.Value = _config.BackgroundOpacity;
         LblBgOpacity.Text = $"{_config.BackgroundOpacity}%";
 
@@ -306,6 +317,7 @@ public partial class MainWindow : Window
         CmbPriority.SelectedValue = _config.ProcessPriority;
         CmbLocalConcurrency.SelectedValue = _config.LocalConcurrency.ToString();
         ChkTempWrite.IsChecked = _config.WriteTempThenRename;
+        ChkDeleteSource.IsChecked = _config.DeleteSourceAfterSuccess;
 
         var mac = _config.MacRemote;
         TxtMacHost.Text = mac.Host;
@@ -334,6 +346,8 @@ public partial class MainWindow : Window
         if (_isLoadingUi)
             return;
 
+        if (CmbCloseBehavior.SelectedValue is string closeBeh) _config.CloseBehavior = closeBeh;
+        if (CmbWhenDone.SelectedValue is string whenDone) _config.QueueCompletedAction = whenDone;
         _config.RememberQueue = ChkRememberQueue.IsChecked == true;
         _config.EnableErrorLog = ChkEnableErrorLog.IsChecked == true;
         _config.ErrorLogDirectory = TxtErrorLogDir.Text.Trim();
@@ -380,6 +394,7 @@ public partial class MainWindow : Window
         if (CmbPriority.SelectedValue is string pri) _config.ProcessPriority = pri;
         if (CmbLocalConcurrency.SelectedValue is string lConcStr && int.TryParse(lConcStr, out var lConc)) _config.LocalConcurrency = Math.Clamp(lConc, 1, 4);
         _config.WriteTempThenRename = ChkTempWrite.IsChecked == true;
+        _config.DeleteSourceAfterSuccess = ChkDeleteSource.IsChecked == true;
 
         var mac = _config.MacRemote;
         mac.Host = TxtMacHost.Text.Trim();
@@ -413,6 +428,7 @@ public partial class MainWindow : Window
     private void RefreshAllLocalizedUi()
     {
         ConfigPathLabelSettings.Text = AppConfig.ConfigDisplayLabel;
+        _trayIcon?.RefreshLocale();
         UpdateThemeTooltips();
         BtnToggleSettings.ToolTip = LocalizationManager.T(_isSettingsOpen ? "LocTipBackToQueue" : "LocTipSettings");
         if (CmbFontFamily.Items.Count > 0 && CmbFontFamily.Items[0] is ComboBoxItem autoItem)
@@ -430,6 +446,7 @@ public partial class MainWindow : Window
             OverallStatusText.Text = LocalizationManager.T("LocOverallReady");
             StatusBarText.Text = LocalizationManager.T("LocStatusReady");
         }
+        _trayIcon?.UpdateState(_isEncoding, _pauseCtrl?.IsInstantPaused == true, StatusBarText.Text);
     }
 
     private static void AnimatePanelEntrance(UIElement panel, double offsetY = 10)
@@ -587,11 +604,10 @@ public partial class MainWindow : Window
             BtnInstantPause.ToolTip = LocalizationManager.T("LocTipPauseNow");
             BtnInstantPause.IsEnabled = true;
             BtnInstantPause.Visibility = Visibility.Visible;
-            BtnPauseAfter.IsChecked = false;
-            BtnPauseAfter.Visibility = Visibility.Visible;
             BtnStop.IsEnabled = true;
             BtnStop.Visibility = Visibility.Visible;
             _consoleTimer.Start();
+            _trayIcon?.UpdateState(true, false, _activeStatusBarText);
         }
         else
         {
@@ -599,12 +615,25 @@ public partial class MainWindow : Window
             FlushConsoleToUi(force: false);
             BtnInstantPause.Visibility = Visibility.Collapsed;
             BtnInstantPause.IsEnabled = false;
-            BtnPauseAfter.Visibility = Visibility.Collapsed;
-            BtnPauseAfter.IsChecked = false;
             BtnStop.IsEnabled = false;
             BtnStop.Visibility = Visibility.Collapsed;
             BtnStart.IsEnabled = true;
             BtnStart.Visibility = Visibility.Visible;
+            _activeOverallStatusText = string.Empty;
+            _activeStatusBarText = string.Empty;
+            _trayIcon?.UpdateState(false, false, LocalizationManager.T("LocStatusReady"));
+        }
+    }
+
+    private void SetActiveEncodingStatus(string overall, string statusBar)
+    {
+        _activeOverallStatusText = overall;
+        _activeStatusBarText = statusBar;
+        if (!(_pauseCtrl?.IsInstantPaused ?? false))
+        {
+            OverallStatusText.Text = overall;
+            StatusBarText.Text = statusBar;
+            _trayIcon?.UpdateState(_isEncoding, false, statusBar);
         }
     }
 
@@ -620,19 +649,17 @@ public partial class MainWindow : Window
             BtnInstantPause.ToolTip = LocalizationManager.T("LocTipResumeNow");
             OverallStatusText.Text = LocalizationManager.T("LocMsgInstantPaused", active);
             StatusBarText.Text = LocalizationManager.T("LocStatusInstantPaused");
-        }
-        else if (_pauseCtrl.IsDrainPauseRequested)
-        {
-            var active = _pauseCtrl.ActiveTotalCount;
-            BtnInstantPause.Content = LocalizationManager.T("LocBtnPauseNow");
-            BtnInstantPause.ToolTip = LocalizationManager.T("LocTipPauseNow");
-            OverallStatusText.Text = LocalizationManager.T("LocMsgDrainPauseActive", active);
-            StatusBarText.Text = LocalizationManager.T("LocStatusDrainPause", active);
+            _trayIcon?.UpdateState(true, true, StatusBarText.Text);
         }
         else
         {
             BtnInstantPause.Content = LocalizationManager.T("LocBtnPauseNow");
             BtnInstantPause.ToolTip = LocalizationManager.T("LocTipPauseNow");
+            if (!string.IsNullOrWhiteSpace(_activeOverallStatusText))
+                OverallStatusText.Text = _activeOverallStatusText;
+            if (!string.IsNullOrWhiteSpace(_activeStatusBarText))
+                StatusBarText.Text = _activeStatusBarText;
+            _trayIcon?.UpdateState(true, false, StatusBarText.Text);
         }
     }
 
@@ -654,13 +681,41 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BtnPauseAfter_Changed(object sender, RoutedEventArgs e)
+    private void RestoreFromTray()
+    {
+        if (!IsVisible)
+            Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+    }
+
+    private void HideToTray()
+    {
+        Hide();
+        if (!_shownTrayBalloon)
+        {
+            _shownTrayBalloon = true;
+            _trayIcon?.ShowBackgroundHint(
+                LocalizationManager.T("LocTrayTitle"),
+                LocalizationManager.T("LocTrayHiddenHint"));
+        }
+    }
+
+    private void TogglePauseFromTray()
     {
         if (!_isEncoding || _pauseCtrl is null)
             return;
+        BtnInstantPause_Click(this, new RoutedEventArgs());
+    }
 
-        _pauseCtrl.IsDrainPauseRequested = BtnPauseAfter.IsChecked == true;
-        UpdateRunningPauseBanner();
+    private void ExitFromTray()
+    {
+        _forceExit = true;
+        Close();
     }
 
     private void UpdateConfigSummaryPills()
@@ -814,6 +869,21 @@ public partial class MainWindow : Window
             QueuePersistenceService.Clear();
     }
 
+    private void AddQueueItem(QueueItem item)
+    {
+        item.QueueOrder = ++_nextQueueOrder;
+        item.StateChanged += OnQueueItemStateChanged;
+        _queue.Add(item);
+    }
+
+    private void OnQueueItemStateChanged(QueueItem item)
+    {
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+        {
+            QueueOrderingService.MoveToSortedPosition(_queue, item);
+        });
+    }
+
     private void RestoreQueueFromDisk()
     {
         _queueRestored = true;
@@ -830,13 +900,14 @@ public partial class MainWindow : Window
         {
             if (existing.Add(item.SourcePath))
             {
-                _queue.Add(item);
+                AddQueueItem(item);
                 addedCount++;
             }
         }
 
         if (addedCount > 0)
         {
+            QueueOrderingService.SortInPlace(_queue);
             RefreshWaitingOutputPaths();
             UpdateQueueStats();
             var missingTip = missing > 0 ? LocalizationManager.T("LocMsgQueueRestoredMissing", missing) : string.Empty;
@@ -955,7 +1026,7 @@ public partial class MainWindow : Window
         {
             if (existing.Add(item.SourcePath))
             {
-                _queue.Add(item);
+                AddQueueItem(item);
                 added.Add(item);
             }
         }
@@ -1083,6 +1154,8 @@ public partial class MainWindow : Window
         var failed = 0;
         var finished = 0;
         var total = targets.Count;
+        var stoppedByInfra = false;
+        var wasCanceled = false;
         var ct = _cts.Token;
         var pauseCtrl = _pauseCtrl;
 
@@ -1097,8 +1170,6 @@ public partial class MainWindow : Window
         var localWorkers = Math.Clamp(_config.LocalConcurrency, 1, 4);
         var macWorkers = Math.Clamp(_config.MacRemote.Concurrency, 1, 3);
         var macHintLogged = 0;
-
-        bool IsPauseAfterChecked() => pauseCtrl.IsDrainPauseRequested;
 
         void MaybeLogMacBinaryHint(string errText)
         {
@@ -1117,8 +1188,7 @@ public partial class MainWindow : Window
             if (mode == "dual_parallel")
             {
                 var (macReady, macReason) = MacRemoteEngine.ValidateConfig(_config.MacRemote);
-                var sharedQueue = new ConcurrentQueue<QueueItem>(targets);
-                var localOnlyQueue = new ConcurrentQueue<QueueItem>();
+                var scheduler = new DualParallelScheduler(targets);
                 var macTaskCount = macReady ? Math.Min(macWorkers, total) : 0;
                 var localTaskCount = Math.Min(localWorkers, total);
                 var activeMacWorkers = macTaskCount;
@@ -1129,17 +1199,20 @@ public partial class MainWindow : Window
                 if (!macReady)
                 {
                     AppendConsoleLine(LocalizationManager.T("LocMsgDualFallbackNotice", macReason));
-                    OverallStatusText.Text = localTaskCount > 1
-                        ? LocalizationManager.T("LocMsgLocalRunningMulti", localTaskCount, total)
-                        : LocalizationManager.T("LocMsgDualRunningLocalOnly", total);
-                    StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", LocalizationManager.T("LocMsgNodeLocal", _config.ProcessPriority));
+                    SetActiveEncodingStatus(
+                        localTaskCount > 1
+                            ? LocalizationManager.T("LocMsgLocalRunningMulti", localTaskCount, total)
+                            : LocalizationManager.T("LocMsgDualRunningLocalOnly", total),
+                        LocalizationManager.T("LocMsgLocalStatusBar", LocalizationManager.T("LocMsgNodeLocal", _config.ProcessPriority)));
                 }
                 else
                 {
-                    OverallStatusText.Text = (localTaskCount > 1 || macTaskCount > 1)
-                        ? LocalizationManager.T("LocMsgDualRunningMulti", total, localTaskCount, macTaskCount)
-                        : LocalizationManager.T("LocMsgDualRunning", total);
-                    StatusBarText.Text = LocalizationManager.T("LocMsgDualStatusBar");
+                    AppendConsoleLine(LocalizationManager.T("LocMsgDualSizePolicy"));
+                    SetActiveEncodingStatus(
+                        (localTaskCount > 1 || macTaskCount > 1)
+                            ? LocalizationManager.T("LocMsgDualRunningMulti", total, localTaskCount, macTaskCount)
+                            : LocalizationManager.T("LocMsgDualRunning", total),
+                        LocalizationManager.T("LocMsgDualStatusBar"));
                 }
 
                 async Task RunLocalWorkerAsync()
@@ -1148,18 +1221,10 @@ public partial class MainWindow : Window
                     {
                         try { await pauseCtrl.WaitIfPausedAsync(ct); }
                         catch (OperationCanceledException) { break; }
-                        if (pauseCtrl.IsDrainPauseRequested)
-                            break;
 
-                        QueueItem? item = null;
-                        if (localOnlyQueue.TryDequeue(out var localItem))
-                            item = localItem;
-                        else if (sharedQueue.TryDequeue(out var sharedItem))
-                            item = sharedItem;
-
-                        if (item is null)
+                        if (!scheduler.TryTakeForLocal(out var item) || item is null)
                         {
-                            if (Volatile.Read(ref macWorkerDone) == 1 && localOnlyQueue.IsEmpty && sharedQueue.IsEmpty)
+                            if (Volatile.Read(ref macWorkerDone) == 1 && scheduler.IsEmpty)
                                 break;
                             await Task.Delay(120, ct).ContinueWith(_ => { });
                             continue;
@@ -1177,9 +1242,6 @@ public partial class MainWindow : Window
                             OverallProgressText.Text = $"{doneNow} / {total}";
                             UpdateQueueStats();
                         });
-
-                        if (IsPauseAfterChecked())
-                            break;
                     }
                 }
 
@@ -1191,27 +1253,19 @@ public partial class MainWindow : Window
                         {
                             try { await pauseCtrl.WaitIfPausedAsync(ct); }
                             catch (OperationCanceledException) { break; }
-                            if (pauseCtrl.IsDrainPauseRequested)
+                            if (!scheduler.TryTakeForMac(it => MacRemoteEngine.CanHandleSource(it, _config), out var item) || item is null)
                                 break;
-                            if (!sharedQueue.TryDequeue(out var item))
-                                break;
-
-                            if (!MacRemoteEngine.CanHandleSource(item, _config))
-                            {
-                                localOnlyQueue.Enqueue(item);
-                                continue;
-                            }
 
                             var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                             if (outcome == MacTranscodeOutcome.InfraFailed && !ct.IsCancellationRequested)
                             {
                                 var errText = item.ErrorMessage;
                                 MaybeLogMacBinaryHint(errText);
-                                item.State = QueueItemState.Waiting;
                                 item.ProgressPercent = 0;
                                 item.ErrorMessage = string.Empty;
                                 item.SpeedInfo = string.Empty;
-                                localOnlyQueue.Enqueue(item);
+                                item.State = QueueItemState.Waiting;
+                                scheduler.ReturnToLocalOnly(item);
                                 AppendConsoleLine(LocalizationManager.T("LocMsgMacRequeue", item.FileName, errText));
 
                                 var errs = Interlocked.Increment(ref macInfraErrors);
@@ -1242,9 +1296,6 @@ public partial class MainWindow : Window
                                 OverallProgressText.Text = $"{doneNow} / {total}";
                                 UpdateQueueStats();
                             });
-
-                            if (IsPauseAfterChecked())
-                                break;
                         }
                     }
                     finally
@@ -1263,14 +1314,11 @@ public partial class MainWindow : Window
 
                 OverallStatusText.Text = ct.IsCancellationRequested
                     ? LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed)
-                    : (IsPauseAfterChecked()
-                        ? LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed)
-                        : LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed));
+                    : LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed);
             }
             else if (mode == "remote_mac")
             {
                 var consecutiveInfra = 0;
-                var stoppedByInfra = false;
                 var macTaskCount = Math.Min(macWorkers, total);
                 var nodeLabel = LocalizationManager.T("LocMsgNodeMac");
 
@@ -1281,14 +1329,10 @@ public partial class MainWindow : Window
                         if (ct.IsCancellationRequested) break;
                         try { await pauseCtrl.WaitIfPausedAsync(ct); }
                         catch (OperationCanceledException) { break; }
-                        if (IsPauseAfterChecked())
-                        {
-                            OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
-                            break;
-                        }
                         var item = targets[i];
-                        OverallStatusText.Text = $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}";
-                        StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
+                        SetActiveEncodingStatus(
+                            $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}",
+                            LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel));
 
                         var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                         if (outcome == MacTranscodeOutcome.Skipped) { skipped++; consecutiveInfra = 0; }
@@ -1318,19 +1362,14 @@ public partial class MainWindow : Window
                         OverallProgressBar.Value = (double)(i + 1) / total * 100.0;
                         OverallProgressText.Text = $"{i + 1} / {total}";
                         UpdateQueueStats();
-
-                        if (IsPauseAfterChecked() && i + 1 < total)
-                        {
-                            OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
-                            break;
-                        }
                     }
                 }
                 else
                 {
                     var workQueue = new ConcurrentQueue<QueueItem>(targets);
-                    OverallStatusText.Text = LocalizationManager.T("LocMsgMacRunningMulti", macTaskCount, total);
-                    StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
+                    SetActiveEncodingStatus(
+                        LocalizationManager.T("LocMsgMacRunningMulti", macTaskCount, total),
+                        LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel));
 
                     async Task RunMacPoolWorkerAsync()
                     {
@@ -1338,8 +1377,6 @@ public partial class MainWindow : Window
                         {
                             try { await pauseCtrl.WaitIfPausedAsync(ct); }
                             catch (OperationCanceledException) { break; }
-                            if (pauseCtrl.IsDrainPauseRequested)
-                                break;
                             if (!workQueue.TryDequeue(out var item))
                                 break;
 
@@ -1368,9 +1405,6 @@ public partial class MainWindow : Window
                                 OverallProgressText.Text = $"{doneNow} / {total}";
                                 UpdateQueueStats();
                             });
-
-                            if (IsPauseAfterChecked())
-                                break;
                         }
                     }
 
@@ -1381,8 +1415,6 @@ public partial class MainWindow : Window
                     OverallStatusText.Text = LocalizationManager.T("LocMsgMacStoppedInfra", ok, skipped, failed);
                 else if (ct.IsCancellationRequested)
                     OverallStatusText.Text = LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed);
-                else if (IsPauseAfterChecked())
-                    OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
                 else
                     OverallStatusText.Text = LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed);
             }
@@ -1398,14 +1430,10 @@ public partial class MainWindow : Window
                         if (ct.IsCancellationRequested) break;
                         try { await pauseCtrl.WaitIfPausedAsync(ct); }
                         catch (OperationCanceledException) { break; }
-                        if (IsPauseAfterChecked())
-                        {
-                            OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
-                            break;
-                        }
                         var item = targets[i];
-                        OverallStatusText.Text = $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}";
-                        StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
+                        SetActiveEncodingStatus(
+                            $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}",
+                            LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel));
 
                         var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                         if (item.State == QueueItemState.Skipped) skipped++;
@@ -1415,19 +1443,14 @@ public partial class MainWindow : Window
                         OverallProgressBar.Value = (double)(i + 1) / total * 100.0;
                         OverallProgressText.Text = $"{i + 1} / {total}";
                         UpdateQueueStats();
-
-                        if (IsPauseAfterChecked() && i + 1 < total)
-                        {
-                            OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
-                            break;
-                        }
                     }
                 }
                 else
                 {
                     var workQueue = new ConcurrentQueue<QueueItem>(targets);
-                    OverallStatusText.Text = LocalizationManager.T("LocMsgLocalRunningMulti", localTaskCount, total);
-                    StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
+                    SetActiveEncodingStatus(
+                        LocalizationManager.T("LocMsgLocalRunningMulti", localTaskCount, total),
+                        LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel));
 
                     async Task RunLocalPoolWorkerAsync()
                     {
@@ -1435,8 +1458,6 @@ public partial class MainWindow : Window
                         {
                             try { await pauseCtrl.WaitIfPausedAsync(ct); }
                             catch (OperationCanceledException) { break; }
-                            if (pauseCtrl.IsDrainPauseRequested)
-                                break;
                             if (!workQueue.TryDequeue(out var item))
                                 break;
 
@@ -1452,9 +1473,6 @@ public partial class MainWindow : Window
                                 OverallProgressText.Text = $"{doneNow} / {total}";
                                 UpdateQueueStats();
                             });
-
-                            if (IsPauseAfterChecked())
-                                break;
                         }
                     }
 
@@ -1463,11 +1481,10 @@ public partial class MainWindow : Window
 
                 if (ct.IsCancellationRequested)
                     OverallStatusText.Text = LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed);
-                else if (IsPauseAfterChecked())
-                    OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
                 else
                     OverallStatusText.Text = LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed);
             }
+            wasCanceled = ct.IsCancellationRequested;
         }
         finally
         {
@@ -1478,6 +1495,56 @@ public partial class MainWindow : Window
             StatusBarText.Text = LocalizationManager.T("LocStatusReady");
             UpdateQueueStats();
             FlushPersistQueueSync();
+        }
+
+        if (!wasCanceled && !stoppedByInfra && total > 0)
+            HandleQueueCompletedAction(ok, skipped, failed);
+    }
+
+    private void HandleQueueCompletedAction(int ok, int skipped, int failed)
+    {
+        var action = PostQueueActionService.NormalizeAction(_config.QueueCompletedAction);
+        if (action == "none")
+            return;
+
+        var summary = LocalizationManager.T("LocTrayDoneBody", ok, skipped, failed);
+        if (action == "notify")
+        {
+            _trayIcon?.ShowCompletionNotification(LocalizationManager.T("LocTrayDoneTitle"), summary);
+            return;
+        }
+
+        if (!PostQueueActionService.RequiresCountdown(action))
+            return;
+
+        var actionDisplay = PostQueueActionService.GetActionDisplayName(action);
+        if (!IsVisible)
+            _trayIcon?.ShowCompletionNotification(LocalizationManager.T("LocTrayDoneTitle"), summary);
+
+        var isDark = !string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+        var dlg = new PostQueueActionDialog(isDark, summary, actionDisplay, 30);
+        if (IsVisible)
+            dlg.Owner = this;
+
+        _ = dlg.ShowDialog();
+        if (!dlg.Confirmed)
+        {
+            var cancelMsg = LocalizationManager.T("LocMsgWhenDoneCanceled", actionDisplay);
+            AppendConsoleLine(cancelMsg);
+            StatusBarText.Text = cancelMsg;
+            return;
+        }
+
+        AppendConsoleLine(LocalizationManager.T("LocMsgWhenDoneExec", actionDisplay));
+        try
+        {
+            PostQueueActionService.ExecutePowerAction(action, ExitFromTray);
+        }
+        catch (Exception ex)
+        {
+            var errMsg = LocalizationManager.T("LocMsgWhenDoneFailed", actionDisplay, ex.Message);
+            AppendConsoleLine(errMsg);
+            StatusBarText.Text = errMsg;
         }
     }
 
@@ -1494,7 +1561,10 @@ public partial class MainWindow : Window
     private void BtnClearDone_Click(object sender, RoutedEventArgs e)
     {
         foreach (var item in _queue.Where(q => q.State is QueueItemState.Completed or QueueItemState.Skipped).ToList())
+        {
+            item.StateChanged -= OnQueueItemStateChanged;
             _queue.Remove(item);
+        }
         UpdateQueueStats();
     }
 
@@ -1505,6 +1575,8 @@ public partial class MainWindow : Window
             MessageBox.Show(this, LocalizationManager.T("LocMsgStopBeforeClear"), LocalizationManager.T("LocDlgInfoTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        foreach (var item in _queue)
+            item.StateChanged -= OnQueueItemStateChanged;
         _queue.Clear();
         OverallProgressBar.Value = 0;
         OverallProgressText.Text = "0 / 0";
@@ -1519,7 +1591,10 @@ public partial class MainWindow : Window
             .Where(q => q.State is not (QueueItemState.EncodingHw or QueueItemState.EncodingSw or QueueItemState.EncodingMac or QueueItemState.Paused))
             .ToList();
         foreach (var item in selected)
+        {
+            item.StateChanged -= OnQueueItemStateChanged;
             _queue.Remove(item);
+        }
         UpdateQueueStats();
     }
 
@@ -1756,10 +1831,51 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        if (!_forceExit)
+        {
+            if (string.Equals(_config.CloseBehavior, "minimize_to_tray", StringComparison.OrdinalIgnoreCase))
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+
+            if (string.Equals(_config.CloseBehavior, "ask", StringComparison.OrdinalIgnoreCase))
+            {
+                var isDark = !string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+                var dlg = new CloseConfirmDialog(isDark) { Owner = this };
+                _ = dlg.ShowDialog();
+                if (dlg.Choice == CloseDialogChoice.Cancel)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
+                if (dlg.RememberChoice)
+                {
+                    _config.CloseBehavior = dlg.Choice == CloseDialogChoice.MinimizeToTray ? "minimize_to_tray" : "exit";
+                    var prev = _isLoadingUi;
+                    _isLoadingUi = true;
+                    CmbCloseBehavior.SelectedValue = _config.CloseBehavior;
+                    _isLoadingUi = prev;
+                    try { _config.Save(); } catch { }
+                }
+
+                if (dlg.Choice == CloseDialogChoice.MinimizeToTray)
+                {
+                    e.Cancel = true;
+                    HideToTray();
+                    return;
+                }
+            }
+        }
+
         _consoleTimer.Stop();
         _pauseCtrl?.ReleaseForCancel();
         _cts?.Cancel();
         SaveUiToConfig();
         FlushPersistQueueSync();
+        _trayIcon?.Dispose();
+        _trayIcon = null;
     }
 }

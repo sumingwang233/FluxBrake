@@ -3,13 +3,14 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FluxBrake</AssemblyName>
     <RootNamespace>FluxBrake</RootNamespace>
-    <Version>1.0.4</Version>
-    <FileVersion>1.0.4.0</FileVersion>
-    <AssemblyVersion>1.0.4.0</AssemblyVersion>
+    <Version>1.0.5</Version>
+    <FileVersion>1.0.5.0</FileVersion>
+    <AssemblyVersion>1.0.5.0</AssemblyVersion>
     <Product>FluxBrake</Product>
     <Company>FluxBrake Contributors</Company>
     <Authors>FluxBrake Contributors</Authors>
@@ -17,6 +18,10 @@
     <RepositoryUrl>https://github.com/sumingwang233/FluxBrake</RepositoryUrl>
     <ApplicationIcon>Assets\fluxbrake.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\fluxbrake.ico" />
     <Resource Include="Assets\logo-128.png" />

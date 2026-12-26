@@ -50,6 +50,8 @@ public sealed class MacRemoteConfig
 public sealed class AppConfig
 {
     public string Theme { get; set; } = "Dark";                  // Dark | Light
+    public string CloseBehavior { get; set; } = "ask";           // ask | minimize_to_tray | exit
+    public string QueueCompletedAction { get; set; } = "none";   // none | notify | shutdown | sleep | hibernate | lock | quit
     public int BackgroundOpacity { get; set; } = 82;             // 35..100 (Acrylic translucent below 100)
     public string Language { get; set; } = "auto";               // auto | zh-CN | en-US
     public string FontFamily { get; set; } = "auto";             // auto or installed font family name
@@ -115,6 +117,7 @@ public sealed class AppConfig
     // Performance & safety
     public string ProcessPriority { get; set; } = "Idle"; // Idle | BelowNormal | Normal | AboveNormal | High
     public bool WriteTempThenRename { get; set; } = true;
+    public bool DeleteSourceAfterSuccess { get; set; } = false;
 
     // Remote macOS Apple Silicon settings
     public MacRemoteConfig MacRemote { get; set; } = new();
@@ -194,6 +197,9 @@ public sealed class AppConfig
     {
         if (Theme is not ("Dark" or "Light"))
             Theme = "Dark";
+        if (CloseBehavior is not ("ask" or "minimize_to_tray" or "exit"))
+            CloseBehavior = "ask";
+        QueueCompletedAction = PostQueueActionService.NormalizeAction(QueueCompletedAction);
         if (Language is not ("auto" or "zh-CN" or "en-US"))
             Language = "auto";
         FontFamily = string.IsNullOrWhiteSpace(FontFamily) ? "auto" : FontFamily.Trim();

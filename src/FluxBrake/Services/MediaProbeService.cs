@@ -38,6 +38,41 @@ public static class MediaProbeService
         return null;
     }
 
+    public static string? FindFfmpeg(AppConfig? cfg = null)
+    {
+        var ffprobe = FindFfprobe(cfg);
+        if (!string.IsNullOrWhiteSpace(ffprobe))
+        {
+            var sibling = Path.Combine(Path.GetDirectoryName(ffprobe) ?? string.Empty, "ffmpeg.exe");
+            if (File.Exists(sibling))
+                return sibling;
+        }
+
+        string[] candidates =
+        [
+            Path.Combine(AppContext.BaseDirectory, "bin", "ffmpeg.exe"),
+            Path.Combine(AppConfig.DefaultEngineDir, "ffmpeg.exe")
+        ];
+        foreach (var c in candidates)
+        {
+            if (File.Exists(c))
+                return c;
+        }
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                var p = Path.Combine(dir.Trim(), "ffmpeg.exe");
+                if (File.Exists(p))
+                    return p;
+            }
+            catch { }
+        }
+        return null;
+    }
+
     public static async Task ProbeAsync(QueueItem item, AppConfig? cfg = null, CancellationToken ct = default)
     {
         var ffprobe = FindFfprobe(cfg);

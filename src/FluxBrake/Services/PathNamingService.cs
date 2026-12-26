@@ -265,6 +265,34 @@ public static partial class PathNamingService
         return (finalPath, false);
     }
 
+    public static (bool Deleted, string? Message) TryDeleteSourceAfterSuccess(
+        string sourcePath,
+        string outputPath,
+        bool enabled)
+    {
+        if (!enabled || string.IsNullOrWhiteSpace(sourcePath) || string.IsNullOrWhiteSpace(outputPath))
+            return (false, null);
+
+        if (string.Equals(SafeFullPath(sourcePath), SafeFullPath(outputPath), StringComparison.OrdinalIgnoreCase))
+            return (false, null);
+
+        try
+        {
+            if (!File.Exists(outputPath) || new FileInfo(outputPath).Length <= 0)
+                return (false, null);
+
+            if (!File.Exists(sourcePath))
+                return (false, null);
+
+            File.Delete(sourcePath);
+            return (true, LocalizationManager.T("LocMsgSourceDeleted", Path.GetFileName(sourcePath)));
+        }
+        catch (Exception ex)
+        {
+            return (false, LocalizationManager.T("LocMsgSourceDeleteFailed", Path.GetFileName(sourcePath), ex.Message));
+        }
+    }
+
     public static string FormatBytes(long bytes)
     {
         if (bytes <= 0) return "0 B";
