@@ -57,7 +57,7 @@ public static partial class TranscodeEngine
     {
         var nvencExe = FindNVEncC(cfg);
         if (nvencExe is null)
-            return "未检测到 NVEncC（可在设置页下载）";
+            return LocalizationManager.T("LocBadgeMissingNvenc");
 
         try
         {
@@ -82,7 +82,7 @@ public static partial class TranscodeEngine
         }
         catch
         {
-            return "NVEncC 已就绪";
+            return LocalizationManager.T("LocBadgeReadyNvenc");
         }
     }
 
@@ -125,7 +125,12 @@ public static partial class TranscodeEngine
         return (targetW, targetH);
     }
 
-    public static List<string> BuildArguments(QueueItem item, AppConfig cfg, string outputFilePath, bool useSwDecode)
+    public static List<string> BuildArguments(
+        QueueItem item,
+        AppConfig cfg,
+        string outputFilePath,
+        bool useSwDecode,
+        bool forceReencodeAudio = false)
     {
         var args = new List<string>
         {
@@ -151,7 +156,7 @@ public static partial class TranscodeEngine
                 args.Add("--output-res");
                 args.Add($"{res.Value.Width}x{res.Value.Height}");
             }
-            else if (!item.IsProbed || item.Width <= 0 || item.Height <= 0)
+            else if (!item.ProbeSucceeded || item.Width <= 0 || item.Height <= 0)
             {
                 args.Add("--output-res");
                 args.Add($"{cfg.MaxWidth}x{cfg.MaxHeight},preserve_aspect_ratio=decrease");
@@ -169,7 +174,7 @@ public static partial class TranscodeEngine
 
         if (item.AudioCount > 0)
         {
-            if (cfg.CopyAacAudio && item.AllAudioAac)
+            if (!forceReencodeAudio && cfg.CopyAacAudio && item.AllAudioAac)
             {
                 args.Add("--audio-copy");
             }
@@ -186,7 +191,7 @@ public static partial class TranscodeEngine
                 }
             }
         }
-        else if (!item.IsProbed)
+        else if (!item.ProbeSucceeded)
         {
             args.Add("--audio-codec");
             args.Add(cfg.FallbackAudioCodec);
@@ -206,30 +211,34 @@ public static partial class TranscodeEngine
         QueueItem item,
         AppConfig cfg,
         Action<string>? onRawLine,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<QueueItem, (string FinalPath, bool ShouldSkip)>? reserveOutputPath = null)
     {
         var nvencExe = FindNVEncC(cfg);
         if (nvencExe is null)
         {
-            item.Status = "失败";
-            item.ErrorMessage = "未找到 NVEncC64.exe，请在「设置 -> 常规与外观」下载或浏览指定。";
+            item.State = QueueItemState.Failed;
+            item.ErrorMessage = LocalizationManager.T("LocMsgNvencMissing");
+            item.SpeedInfo = ShortenError(item.ErrorMessage);
             return false;
         }
 
         if (!item.IsProbed)
         {
-            item.Status = "探测中";
+            item.State = QueueItemState.Probing;
             await MediaProbeService.ProbeAsync(item, cfg, ct);
         }
 
-        var (finalPath, shouldSkip) = PathNamingService.BuildOutputPath(item, cfg);
+        var (finalPath, shouldSkip) = reserveOutputPath is not null
+            ? reserveOutputPath(item)
+            : PathNamingService.BuildOutputPath(item, cfg);
         item.OutputPath = finalPath;
         item.ShouldSkip = shouldSkip;
 
         if (shouldSkip)
         {
-            item.Status = "已跳过";
-            item.SpeedInfo = "目标已存在";
+            item.State = QueueItemState.Skipped;
+            item.SpeedInfo = LocalizationManager.T("LocMsgTargetExists");
             item.ProgressPercent = 100;
             return true;
         }
@@ -239,20 +248,23 @@ public static partial class TranscodeEngine
             Directory.CreateDirectory(outDir);
 
         var ext = cfg.OutputExtension.StartsWith('.') ? cfg.OutputExtension : "." + cfg.OutputExtension;
+        var tmpToken = Guid.NewGuid().ToString("N")[..6];
         var tmpPath = cfg.WriteTempThenRename
-            ? Path.Combine(outDir ?? string.Empty, Path.GetFileNameWithoutExtension(finalPath) + ".fluxtmp" + ext)
+            ? Path.Combine(outDir ?? string.Empty, $"{Path.GetFileNameWithoutExtension(finalPath)}.fluxtmp.{tmpToken}{ext}")
             : finalPath;
 
         var startSw = !cfg.UseHardwareDecode || (!string.IsNullOrWhiteSpace(item.VideoCodec) && SwOnlyDecodeCodecs.Contains(item.VideoCodec));
+        var usedCopyAudio = item.AudioCount > 0 && cfg.CopyAacAudio && item.AllAudioAac;
         item.ErrorMessage = string.Empty;
+        item.SpeedInfo = string.Empty;
         item.ProgressPercent = 0;
 
-        var (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, startSw, onRawLine, ct);
+        var (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, startSw, false, onRawLine, ct);
 
         if (ct.IsCancellationRequested)
         {
             TryDeleteFile(cfg.WriteTempThenRename ? tmpPath : null);
-            item.Status = "已取消";
+            item.State = QueueItemState.Canceled;
             item.SpeedInfo = string.Empty;
             return false;
         }
@@ -260,14 +272,30 @@ public static partial class TranscodeEngine
         if (exitCode != 0 && !startSw && cfg.FallbackToSwDecode)
         {
             TryDeleteFile(tmpPath);
-            onRawLine?.Invoke("[回退] 硬件解码未兼容当前源，自动改用软解 + 显卡硬编重试...");
+            onRawLine?.Invoke(LocalizationManager.T("LocMsgSwFallback"));
             item.ProgressPercent = 0;
-            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, onRawLine, ct);
+            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, false, onRawLine, ct);
 
             if (ct.IsCancellationRequested)
             {
                 TryDeleteFile(cfg.WriteTempThenRename ? tmpPath : null);
-                item.Status = "已取消";
+                item.State = QueueItemState.Canceled;
+                item.SpeedInfo = string.Empty;
+                return false;
+            }
+        }
+
+        if (exitCode != 0 && usedCopyAudio)
+        {
+            TryDeleteFile(tmpPath);
+            onRawLine?.Invoke(LocalizationManager.T("LocMsgAudioFallback"));
+            item.ProgressPercent = 0;
+            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, true, onRawLine, ct);
+
+            if (ct.IsCancellationRequested)
+            {
+                TryDeleteFile(cfg.WriteTempThenRename ? tmpPath : null);
+                item.State = QueueItemState.Canceled;
                 item.SpeedInfo = string.Empty;
                 return false;
             }
@@ -281,7 +309,7 @@ public static partial class TranscodeEngine
             var outBytes = new FileInfo(finalPath).Length;
             item.OutputBytes = outBytes;
             item.ProgressPercent = 100;
-            item.Status = "已完成";
+            item.State = QueueItemState.Completed;
             if (item.InputBytes > 0)
             {
                 var pct = (1.0 - (double)outBytes / item.InputBytes) * 100.0;
@@ -296,9 +324,9 @@ public static partial class TranscodeEngine
         }
 
         TryDeleteFile(cfg.WriteTempThenRename ? tmpPath : null);
-        item.Status = "失败";
-        item.ErrorMessage = string.IsNullOrWhiteSpace(lastError) ? $"NVEncC 退出码 {exitCode}" : lastError;
-        item.SpeedInfo = string.Empty;
+        item.State = QueueItemState.Failed;
+        item.ErrorMessage = string.IsNullOrWhiteSpace(lastError) ? $"NVEncC exit {exitCode}" : lastError;
+        item.SpeedInfo = ShortenError(item.ErrorMessage);
         return false;
     }
 
@@ -308,11 +336,12 @@ public static partial class TranscodeEngine
         AppConfig cfg,
         string outputPath,
         bool useSwDecode,
+        bool forceReencodeAudio,
         Action<string>? onRawLine,
         CancellationToken ct)
     {
-        item.Status = useSwDecode ? "软解硬编中" : "硬解硬编中";
-        var args = BuildArguments(item, cfg, outputPath, useSwDecode);
+        item.State = useSwDecode ? QueueItemState.EncodingSw : QueueItemState.EncodingHw;
+        var args = BuildArguments(item, cfg, outputPath, useSwDecode, forceReencodeAudio);
         var sw = Stopwatch.StartNew();
 
         var psi = new ProcessStartInfo
@@ -355,7 +384,7 @@ public static partial class TranscodeEngine
             if (fm.Success)
             {
                 item.SpeedInfo = rm.Success
-                    ? $"{fm.Groups[1].Value} fps · 剩余 {rm.Groups[1].Value}"
+                    ? LocalizationManager.T("LocMsgRemaining", fm.Groups[1].Value, rm.Groups[1].Value)
                     : $"{fm.Groups[1].Value} fps";
             }
 
@@ -378,7 +407,7 @@ public static partial class TranscodeEngine
         sw.Stop();
 
         if (proc.ExitCode == 0 && !ct.IsCancellationRequested)
-            item.SpeedInfo = $"耗时 {sw.Elapsed:mm\\:ss}";
+            item.SpeedInfo = LocalizationManager.T("LocMsgLocalElapsed", sw.Elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture));
 
         return (proc.ExitCode, lastError);
     }
@@ -443,6 +472,9 @@ public static partial class TranscodeEngine
         "High" => ProcessPriorityClass.High,
         _ => ProcessPriorityClass.Normal
     };
+
+    private static string ShortenError(string msg)
+        => msg.Length <= 68 ? msg : msg[..65] + "...";
 
     private static int MakeEven(int v) => (v % 2 == 0) ? v : v - 1;
     private static int MakeEvenDown(int v) => v - (v % 2);

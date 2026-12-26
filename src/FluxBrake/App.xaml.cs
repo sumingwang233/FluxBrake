@@ -28,8 +28,11 @@ public partial class App : Application
             WriteCrashDiag(args.Exception);
             if (!isHeadless)
             {
-                MessageBox.Show($"程序发生未处理异常：{args.Exception.Message}\n详情已写入 {CrashLogPath}",
-                    "FluxBrake 错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(
+                    LocalizationManager.T("LocMsgUnhandled", args.Exception.Message, CrashLogPath),
+                    LocalizationManager.T("LocDlgErrorTitle"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
             }
             args.Handled = true;
             Shutdown(1);
@@ -59,7 +62,9 @@ public partial class App : Application
         }
 
         var cfg = AppConfig.Load();
+        LocalizationManager.ApplyLanguage(cfg.Language);
         ThemeManager.ApplyTheme(cfg.Theme);
+        ThemeManager.ApplyFont(cfg.FontFamily, cfg.FontRendering);
 
         var win = new MainWindow(e.Args, cfg);
         MainWindow = win;
@@ -68,10 +73,32 @@ public partial class App : Application
 
     private static int RunFeatureSelfTest()
     {
+        var parityIssues = LocalizationManager.VerifyKeyParity();
+        if (parityIssues.Count > 0)
+        {
+            foreach (var issue in parityIssues)
+                Console.WriteLine($"[FAIL] i18n parity: {issue}");
+            return 1;
+        }
+        LocalizationManager.ApplyLanguage("en-US");
+        if (LocalizationManager.T("LocBtnStart") != "Start")
+        {
+            Console.WriteLine("[FAIL] en-US switch failed");
+            return 1;
+        }
+        LocalizationManager.ApplyLanguage("zh-CN");
+        if (LocalizationManager.T("LocBtnStart") != "开始编码")
+        {
+            Console.WriteLine("[FAIL] zh-CN switch failed");
+            return 1;
+        }
+        Console.WriteLine("[TEST] LocalizationManager key parity & live switching OK");
+
         ThemeManager.ApplyTheme("Dark");
         ThemeManager.ApplyTheme("Light");
         ThemeManager.ApplyTheme("Dark");
-        Console.WriteLine("[TEST] ThemeManager Dark/Light/Dark OK");
+        ThemeManager.ApplyFont("auto", "display");
+        Console.WriteLine("[TEST] ThemeManager Dark/Light/Dark & Font OK");
 
         var (ok1, mapped1, err1) = MacRemoteEngine.MapWindowsToMacPath(
             @"D:\Videos\Sub Folder\demo_clip.mp4",
@@ -80,6 +107,15 @@ public partial class App : Application
         if (!ok1 || mapped1 != "/Volumes/Videos/Sub Folder/demo_clip.mp4")
         {
             Console.WriteLine($"[FAIL] Map1 ok={ok1} mapped={mapped1} err={err1}");
+            return 1;
+        }
+        var (okMulti, mappedMulti, errMulti) = MacRemoteEngine.MapWindowsToMacPath(
+            @"E:\Archive\demo.mp4",
+            @"D:\Videos;E:\Archive",
+            "/Volumes/Videos;/Volumes/Archive");
+        if (!okMulti || mappedMulti != "/Volumes/Archive/demo.mp4")
+        {
+            Console.WriteLine($"[FAIL] MultiMap ok={okMulti} mapped={mappedMulti} err={errMulti}");
             return 1;
         }
         var (ok2, _, _) = MacRemoteEngine.MapWindowsToMacPath(
@@ -91,7 +127,32 @@ public partial class App : Application
             Console.WriteLine("[FAIL] Map2 should reject unmapped root");
             return 1;
         }
-        Console.WriteLine($"[TEST] MacPathMap OK: {mapped1}");
+        Console.WriteLine($"[TEST] MacPathMap single & multi-root OK: {mappedMulti}");
+
+        // Regression test for 716/722 failure bug: missing folder mapping MUST be caught by ValidateConfig
+        var incompleteMac = new MacRemoteConfig { Host = "mac.local", Username = "user" };
+        var (readyBad, _) = MacRemoteEngine.ValidateConfig(incompleteMac);
+        if (readyBad)
+        {
+            Console.WriteLine("[FAIL] ValidateConfig should reject empty folder prefixes");
+            return 1;
+        }
+        var goodMac = new MacRemoteConfig
+        {
+            Host = "mac.local",
+            Username = "user",
+            WindowsSourcePrefix = @"D:\;E:\",
+            MacSourcePrefix = "/Volumes/D;/Volumes/E",
+            WindowsOutputPrefix = @"D:\Out;E:\Out",
+            MacOutputPrefix = "/Volumes/D/Out;/Volumes/E/Out"
+        };
+        var (readyGood, readyErr) = MacRemoteEngine.ValidateConfig(goodMac);
+        if (!readyGood)
+        {
+            Console.WriteLine($"[FAIL] ValidateConfig rejected valid config: {readyErr}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] MacRemoteEngine ValidateConfig regression OK");
 
         var cfg = new AppConfig();
         cfg.MacRemote.VideoEncoder = "vt_h265_10bit";
@@ -101,11 +162,23 @@ public partial class App : Application
         {
             SourcePath = @"D:\Videos\it's [Sample]\demo.mkv",
             IsProbed = true,
+            ProbeSucceeded = true,
             Width = 1920,
             Height = 1080,
             AudioCount = 1,
             AllAudioAac = false
         };
+        item.State = QueueItemState.Waiting;
+        LocalizationManager.ApplyLanguage("en-US");
+        item.RefreshLocalizedStatus();
+        if (item.Status != "Waiting")
+        {
+            Console.WriteLine($"[FAIL] Localized QueueItem status expected 'Waiting', got '{item.Status}'");
+            return 1;
+        }
+        LocalizationManager.ApplyLanguage("zh-CN");
+        item.RefreshLocalizedStatus();
+
         var cmd = MacRemoteEngine.BuildRemoteEncodeCommand(
             item, cfg,
             "/Volumes/Videos/it's [Sample]/demo.mkv",
@@ -117,13 +190,21 @@ public partial class App : Application
             Console.WriteLine($"[FAIL] Unexpected Mac command: {cmd}");
             return 1;
         }
-        Console.WriteLine("[TEST] MacRemoteEngine HandBrakeCLI command OK");
+        Console.WriteLine("[TEST] MacRemoteEngine HandBrakeCLI command & QueueItemState OK");
 
-        var priCfg = new AppConfig { ProcessPriority = "AboveNormal" };
-        priCfg.Normalize();
-        if (priCfg.ProcessPriority != "AboveNormal")
+        var priCfg = new AppConfig
         {
-            Console.WriteLine($"[FAIL] AboveNormal rejected: {priCfg.ProcessPriority}");
+            ProcessPriority = "AboveNormal",
+            Language = "en-US",
+            FontFamily = "Segoe UI",
+            FontRendering = "ideal",
+            HasCompletedOnboarding = true
+        };
+        priCfg.Normalize();
+        if (priCfg.ProcessPriority != "AboveNormal" || priCfg.Language != "en-US" ||
+            priCfg.FontFamily != "Segoe UI" || priCfg.FontRendering != "ideal" || !priCfg.HasCompletedOnboarding)
+        {
+            Console.WriteLine("[FAIL] AppConfig normalization dropped valid fields");
             return 1;
         }
         priCfg.ProcessPriority = "High";
@@ -149,7 +230,7 @@ public partial class App : Application
             Console.WriteLine($"[FAIL] Mac high priority missing: {hiCmd}");
             return 1;
         }
-        Console.WriteLine("[TEST] Priority options (Win AboveNormal/High, Mac background/high) OK");
+        Console.WriteLine("[TEST] Priority, language, font & onboarding options OK");
         Console.WriteLine($"[TEST] StorageMode Portable={AppConfig.IsPortableMode} ConfigPath={AppConfig.DefaultConfigPath}");
         return 0;
     }
@@ -174,7 +255,8 @@ public partial class App : Application
         }
 
         var cfg = AppConfig.Load(configOverride);
-        Console.WriteLine($"[INFO] OutputRootBase={PathNamingService.GetOutputRootBase(cfg)} Priority={cfg.ProcessPriority} Recursive={cfg.RecursiveScan} Portable={AppConfig.IsPortableMode}");
+        LocalizationManager.ApplyLanguage(cfg.Language);
+        Console.WriteLine($"[INFO] Lang={LocalizationManager.CurrentLanguage} OutputRootBase={PathNamingService.GetOutputRootBase(cfg)} Priority={cfg.ProcessPriority} Recursive={cfg.RecursiveScan} Portable={AppConfig.IsPortableMode}");
 
         var items = PathNamingService.ScanInputs(inputPaths, cfg, out var skippedInOutRoot);
         Console.WriteLine($"[INFO] Scanned={items.Count} SkippedInOutputRoot={skippedInOutRoot}");
@@ -198,6 +280,7 @@ public partial class App : Application
                     if (line.Contains("avhw", StringComparison.OrdinalIgnoreCase) ||
                         line.Contains("avsw", StringComparison.OrdinalIgnoreCase) ||
                         line.Contains("encoded", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains("Fallback", StringComparison.OrdinalIgnoreCase) ||
                         line.Contains("回退", StringComparison.Ordinal) ||
                         line.Contains("error", StringComparison.OrdinalIgnoreCase))
                     {
@@ -206,9 +289,9 @@ public partial class App : Application
                 },
                 CancellationToken.None);
 
-            Console.WriteLine($"[{i + 1}/{items.Count}] Status={item.Status} Info={item.MediaInfoSummary} Size={item.SizeSummary} Out={item.OutputPath} Err={item.ErrorMessage}");
+            Console.WriteLine($"[{i + 1}/{items.Count}] State={item.State} Status={item.Status} Info={item.MediaInfoSummary} Size={item.SizeSummary} Out={item.OutputPath} Err={item.ErrorMessage}");
 
-            if (item.Status == "已跳过") skipped++;
+            if (item.State == QueueItemState.Skipped) skipped++;
             else if (success) ok++;
             else failed++;
         }

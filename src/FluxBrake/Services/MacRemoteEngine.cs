@@ -7,6 +7,14 @@ using FluxBrake.Models;
 
 namespace FluxBrake.Services;
 
+public enum MacTranscodeOutcome
+{
+    Success,
+    Skipped,
+    ItemFailed,
+    InfraFailed
+}
+
 public static partial class MacRemoteEngine
 {
     [GeneratedRegex(@"(\d+(?:\.\d+)?)\s*%.*?(?:\(([\d.]+)\s*fps)?.*?(?:ETA\s+([\dhms:]+))?", RegexOptions.IgnoreCase)]
@@ -21,72 +29,133 @@ public static partial class MacRemoteEngine
     [GeneratedRegex(@"speed=\s*([\d.]+x)", RegexOptions.IgnoreCase)]
     private static partial Regex FfmpegSpeedRegex();
 
+    public static (bool Ready, string Reason) ValidateConfig(MacRemoteConfig mac)
+    {
+        if (string.IsNullOrWhiteSpace(mac.Host) || string.IsNullOrWhiteSpace(mac.Username))
+            return (false, LocalizationManager.T("LocMsgMacConfigMissing"));
+
+        if (string.IsNullOrWhiteSpace(mac.WindowsSourcePrefix) ||
+            string.IsNullOrWhiteSpace(mac.MacSourcePrefix) ||
+            string.IsNullOrWhiteSpace(mac.WindowsOutputPrefix) ||
+            string.IsNullOrWhiteSpace(mac.MacOutputPrefix))
+        {
+            return (false, LocalizationManager.T("LocMsgMacMappingMissing"));
+        }
+
+        var winSrcs = SplitPrefixes(mac.WindowsSourcePrefix);
+        var macSrcs = SplitPrefixes(mac.MacSourcePrefix);
+        if (winSrcs.Length == 0 || winSrcs.Length != macSrcs.Length)
+            return (false, LocalizationManager.T("LocMacMapCountMismatch"));
+
+        var winOuts = SplitPrefixes(mac.WindowsOutputPrefix);
+        var macOuts = SplitPrefixes(mac.MacOutputPrefix);
+        if (winOuts.Length == 0 || winOuts.Length != macOuts.Length)
+            return (false, LocalizationManager.T("LocMacMapCountMismatch"));
+
+        return (true, string.Empty);
+    }
+
+    public static bool CanHandleSource(QueueItem item, AppConfig cfg)
+    {
+        var mac = cfg.MacRemote;
+        var (ready, _) = ValidateConfig(mac);
+        if (!ready)
+            return false;
+
+        var (srcOk, _, _) = MapWindowsToMacPath(item.SourcePath, mac.WindowsSourcePrefix, mac.MacSourcePrefix);
+        if (!srcOk)
+            return false;
+
+        var outPreview = string.IsNullOrWhiteSpace(item.OutputPath)
+            ? PathNamingService.BuildOutputPath(item, cfg).FinalPath
+            : item.OutputPath;
+        var (outOk, _, _) = MapWindowsToMacPath(outPreview, mac.WindowsOutputPrefix, mac.MacOutputPrefix);
+        return outOk;
+    }
+
     public static (bool Ok, string MacPath, string Error) MapWindowsToMacPath(
         string winPath,
-        string winPrefix,
-        string macPrefix)
+        string winPrefixList,
+        string macPrefixList)
     {
-        if (string.IsNullOrWhiteSpace(winPrefix) || string.IsNullOrWhiteSpace(macPrefix))
-            return (false, string.Empty, "请先在「设置 -> 远程 Mac」配置 Windows 与 Mac 的目录映射前缀。");
+        if (string.IsNullOrWhiteSpace(winPrefixList) || string.IsNullOrWhiteSpace(macPrefixList))
+            return (false, string.Empty, LocalizationManager.T("LocMsgMacMappingMissing"));
+
+        var winPrefixes = SplitPrefixes(winPrefixList);
+        var macPrefixes = SplitPrefixes(macPrefixList);
+        if (winPrefixes.Length == 0 || winPrefixes.Length != macPrefixes.Length)
+            return (false, string.Empty, LocalizationManager.T("LocMacMapCountMismatch"));
 
         string fullWin;
-        string fullPrefix;
         try
         {
             fullWin = Path.GetFullPath(winPath);
-            fullPrefix = Path.GetFullPath(winPrefix.Trim().TrimEnd('\\', '/'));
         }
         catch
         {
-            return (false, string.Empty, $"路径格式无效：{winPath}");
+            return (false, string.Empty, winPath);
         }
 
-        var prefixWithSep = fullPrefix.EndsWith(Path.DirectorySeparatorChar)
-            ? fullPrefix
-            : fullPrefix + Path.DirectorySeparatorChar;
-
-        if (!fullWin.Equals(fullPrefix, StringComparison.OrdinalIgnoreCase) &&
-            !fullWin.StartsWith(prefixWithSep, StringComparison.OrdinalIgnoreCase))
+        for (var i = 0; i < winPrefixes.Length; i++)
         {
-            return (false, string.Empty, $"路径不在已映射目录内（需位于 {fullPrefix} 下）：{fullWin}");
+            string fullPrefix;
+            try
+            {
+                fullPrefix = Path.GetFullPath(winPrefixes[i].TrimEnd('\\', '/'));
+            }
+            catch
+            {
+                continue;
+            }
+
+            var prefixWithSep = fullPrefix.EndsWith(Path.DirectorySeparatorChar)
+                ? fullPrefix
+                : fullPrefix + Path.DirectorySeparatorChar;
+
+            if (fullWin.Equals(fullPrefix, StringComparison.OrdinalIgnoreCase) ||
+                fullWin.StartsWith(prefixWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                var remainder = fullWin.Equals(fullPrefix, StringComparison.OrdinalIgnoreCase)
+                    ? string.Empty
+                    : fullWin[prefixWithSep.Length..].Replace('\\', '/').TrimStart('/');
+
+                var cleanMacPrefix = macPrefixes[i].Replace('\\', '/').TrimEnd('/');
+                if (string.IsNullOrEmpty(cleanMacPrefix))
+                    cleanMacPrefix = "/";
+
+                var mapped = string.IsNullOrEmpty(remainder)
+                    ? cleanMacPrefix
+                    : (cleanMacPrefix == "/" ? "/" + remainder : cleanMacPrefix + "/" + remainder);
+
+                return (true, mapped, string.Empty);
+            }
         }
 
-        var remainder = fullWin.Equals(fullPrefix, StringComparison.OrdinalIgnoreCase)
-            ? string.Empty
-            : fullWin[prefixWithSep.Length..].Replace('\\', '/').TrimStart('/');
-
-        var cleanMacPrefix = macPrefix.Trim().Replace('\\', '/').TrimEnd('/');
-        if (string.IsNullOrEmpty(cleanMacPrefix))
-            cleanMacPrefix = "/";
-
-        var mapped = string.IsNullOrEmpty(remainder)
-            ? cleanMacPrefix
-            : (cleanMacPrefix == "/" ? "/" + remainder : cleanMacPrefix + "/" + remainder);
-
-        return (true, mapped, string.Empty);
+        return (false, string.Empty, LocalizationManager.T("LocMsgMacPrefixMismatch", winPrefixList.Trim(), fullWin));
     }
 
     public static async Task<string> TestConnectionAsync(MacRemoteConfig mac, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(mac.Host) || string.IsNullOrWhiteSpace(mac.Username))
-            return "请先填写 Mac 主机/IP 和英文短用户名（可在 Mac 终端运行 whoami 查看）。";
+            return LocalizationManager.T("LocMsgMacConfigMissing");
 
         var remoteScript = new StringBuilder();
         remoteScript.Append("echo \"CPU=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m)\"; ");
         remoteScript.Append("echo \"OS=$(sw_vers -productVersion 2>/dev/null || uname -s)\"; ");
         remoteScript.Append("HB=''; for p in \"$HOME/.local/bin/HandBrakeCLI\" /opt/homebrew/bin/HandBrakeCLI /usr/local/bin/HandBrakeCLI \"$(command -v HandBrakeCLI 2>/dev/null)\"; do if [ -n \"$p\" ] && [ -x \"$p\" ]; then HB=\"$p\"; break; fi; done; echo \"HB=${HB:-MISSING}\"; ");
         remoteScript.Append("FF=''; for p in /opt/homebrew/bin/ffmpeg /usr/local/bin/ffmpeg \"$(command -v ffmpeg 2>/dev/null)\"; do if [ -n \"$p\" ] && [ -x \"$p\" ]; then FF=\"$p\"; break; fi; done; echo \"FF=${FF:-MISSING}\"; ");
-        if (!string.IsNullOrWhiteSpace(mac.MacSourcePrefix))
-            remoteScript.Append($"if [ -d {ShellQuote(mac.MacSourcePrefix)} ]; then echo 'SRC_DIR=OK'; else echo 'SRC_DIR=MISSING'; fi; ");
-        if (!string.IsNullOrWhiteSpace(mac.MacOutputPrefix))
-            remoteScript.Append($"if [ -d {ShellQuote(mac.MacOutputPrefix)} ]; then echo 'OUT_DIR=OK'; else echo 'OUT_DIR=MISSING'; fi; ");
+        remoteScript.Append("echo \"VOLUMES=$(ls -1 /Volumes 2>/dev/null | tr '\\n' ',' | sed 's/,$//')\"; ");
+        foreach (var src in SplitPrefixes(mac.MacSourcePrefix))
+            remoteScript.Append($"if [ -d {ShellQuote(src)} ]; then echo \"SRC_OK={src}\"; else echo \"SRC_MISSING={src}\"; fi; ");
+        foreach (var dst in SplitPrefixes(mac.MacOutputPrefix))
+            remoteScript.Append($"if [ -d {ShellQuote(dst)} ]; then echo \"OUT_OK={dst}\"; else echo \"OUT_MISSING={dst}\"; fi; ");
 
         var psi = CreateSshProcessStartInfo(mac, remoteScript.ToString(), connectTimeoutSec: 8);
         try
         {
             using var proc = Process.Start(psi);
             if (proc is null)
-                return "无法启动本机 ssh.exe。";
+                return LocalizationManager.T("LocMsgMacNoSsh");
 
             var outTask = proc.StandardOutput.ReadToEndAsync(ct);
             var errTask = proc.StandardError.ReadToEndAsync(ct);
@@ -96,64 +165,71 @@ public static partial class MacRemoteEngine
 
             if (proc.ExitCode != 0)
             {
-                var err = string.IsNullOrWhiteSpace(stderr) ? $"退出码 {proc.ExitCode}" : stderr.Trim();
-                return $"连接失败：{err}\n提示：请确认用户名是英文短用户名（Mac 终端执行 whoami），已开启「远程登录」，并已配置 SSH 免密公钥。";
+                var err = string.IsNullOrWhiteSpace(stderr) ? $"exit {proc.ExitCode}" : stderr.Trim();
+                return LocalizationManager.T("LocMsgMacConnFail", err);
             }
 
-            return "连接成功！远程探测结果：\n" + stdout.Trim();
+            return LocalizationManager.T("LocMsgMacConnOk", stdout.Trim()) + "\n" + LocalizationManager.T("LocMacVolHint");
         }
         catch (Exception ex)
         {
-            return $"连接异常：{ex.Message}";
+            return LocalizationManager.T("LocMsgMacConnErr", ex.Message);
         }
     }
 
-    public static async Task<bool> TranscodeItemAsync(
+    public static async Task<MacTranscodeOutcome> TranscodeItemAsync(
         QueueItem item,
         AppConfig cfg,
         Action<string>? onRawLine,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<QueueItem, (string FinalPath, bool ShouldSkip)>? reserveOutputPath = null)
     {
         var mac = cfg.MacRemote;
-        if (string.IsNullOrWhiteSpace(mac.Host) || string.IsNullOrWhiteSpace(mac.Username))
+        var (ready, reason) = ValidateConfig(mac);
+        if (!ready)
         {
-            item.Status = "失败";
-            item.ErrorMessage = "未配置远程 Mac 主机或用户名";
-            return false;
+            item.State = QueueItemState.Failed;
+            item.ErrorMessage = reason;
+            item.SpeedInfo = ShortenError(reason);
+            return MacTranscodeOutcome.InfraFailed;
         }
 
         if (!item.IsProbed)
         {
-            item.Status = "探测中";
+            item.State = QueueItemState.Probing;
             await MediaProbeService.ProbeAsync(item, cfg, ct);
         }
 
-        var (finalWinPath, shouldSkip) = PathNamingService.BuildOutputPath(item, cfg);
+        var (finalWinPath, shouldSkip) = reserveOutputPath is not null
+            ? reserveOutputPath(item)
+            : PathNamingService.BuildOutputPath(item, cfg);
         item.OutputPath = finalWinPath;
         item.ShouldSkip = shouldSkip;
 
         if (shouldSkip)
         {
-            item.Status = "已跳过";
-            item.SpeedInfo = "目标已存在";
+            item.State = QueueItemState.Skipped;
+            item.SpeedInfo = LocalizationManager.T("LocMsgTargetExists");
             item.ProgressPercent = 100;
-            return true;
+            return MacTranscodeOutcome.Skipped;
         }
 
         var (srcOk, macSrcPath, srcErr) = MapWindowsToMacPath(item.SourcePath, mac.WindowsSourcePrefix, mac.MacSourcePrefix);
         if (!srcOk)
         {
-            item.Status = "失败";
+            item.State = QueueItemState.Failed;
             item.ErrorMessage = srcErr;
-            return false;
+            item.SpeedInfo = ShortenError(srcErr);
+            return MacTranscodeOutcome.InfraFailed;
         }
 
         var (outOk, macOutPath, outErr) = MapWindowsToMacPath(finalWinPath, mac.WindowsOutputPrefix, mac.MacOutputPrefix);
         if (!outOk)
         {
-            item.Status = "失败";
+            item.State = QueueItemState.Failed;
             item.ErrorMessage = outErr;
-            return false;
+            item.SpeedInfo = ShortenError(outErr);
+            return MacTranscodeOutcome.InfraFailed;
         }
 
         var outDirWin = Path.GetDirectoryName(finalWinPath);
@@ -164,14 +240,16 @@ public static partial class MacRemoteEngine
 
         var macOutDir = GetPosixDirectory(macOutPath);
         var ext = cfg.OutputExtension.StartsWith('.') ? cfg.OutputExtension : "." + cfg.OutputExtension;
+        var tmpToken = Guid.NewGuid().ToString("N")[..6];
         var macTmpPath = cfg.WriteTempThenRename
-            ? PosixCombine(macOutDir, Path.GetFileNameWithoutExtension(macOutPath) + ".fluxtmp" + ext)
+            ? PosixCombine(macOutDir, $"{Path.GetFileNameWithoutExtension(macOutPath)}.fluxtmp.{tmpToken}{ext}")
             : macOutPath;
 
         var remoteCmd = BuildRemoteEncodeCommand(item, cfg, macSrcPath, macTmpPath, macOutPath, macOutDir);
         var sw = Stopwatch.StartNew();
-        item.Status = "Mac 编码中";
+        item.State = QueueItemState.EncodingMac;
         item.ErrorMessage = string.Empty;
+        item.SpeedInfo = string.Empty;
         item.ProgressPercent = 0;
 
         var psi = CreateSshProcessStartInfo(mac, remoteCmd, connectTimeoutSec: 12);
@@ -183,9 +261,10 @@ public static partial class MacRemoteEngine
         }
         catch (Exception ex)
         {
-            item.Status = "失败";
-            item.ErrorMessage = $"无法启动 ssh.exe：{ex.Message}";
-            return false;
+            item.State = QueueItemState.Failed;
+            item.ErrorMessage = LocalizationManager.T("LocMsgMacSshStartErr", ex.Message);
+            item.SpeedInfo = ShortenError(item.ErrorMessage);
+            return MacTranscodeOutcome.InfraFailed;
         }
 
         using var reg = ct.Register(() =>
@@ -194,6 +273,7 @@ public static partial class MacRemoteEngine
         });
 
         var lastError = string.Empty;
+        var sawInfraError = false;
         var errLock = new object();
 
         void HandleLine(string line)
@@ -209,7 +289,7 @@ public static partial class MacRemoteEngine
                 {
                     item.ProgressPercent = Math.Clamp(pct, 0, 100);
                     var fps = hm.Groups[2].Success ? $"{hm.Groups[2].Value} fps" : string.Empty;
-                    var eta = hm.Groups[3].Success ? $"剩余 {hm.Groups[3].Value}" : string.Empty;
+                    var eta = hm.Groups[3].Success ? $"ETA {hm.Groups[3].Value}" : string.Empty;
                     item.SpeedInfo = string.Join(" · ", new[] { fps, eta }.Where(s => s.Length > 0));
                 }
             }
@@ -232,10 +312,22 @@ public static partial class MacRemoteEngine
                 if (parts.Count > 0) item.SpeedInfo = string.Join(" · ", parts);
             }
 
-            if (trimmed.Contains("error", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Contains("permission denied", StringComparison.OrdinalIgnoreCase))
+            if (trimmed.Contains("permission denied", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("connection refused", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("connection timed out", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("no route to host", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("not found on mac", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("could not resolve hostname", StringComparison.OrdinalIgnoreCase))
+            {
+                lock (errLock)
+                {
+                    sawInfraError = true;
+                    lastError = trimmed.Length > 180 ? trimmed[..180] : trimmed;
+                }
+            }
+            else if (trimmed.Contains("error", StringComparison.OrdinalIgnoreCase) ||
+                     trimmed.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                     trimmed.Contains("not found", StringComparison.OrdinalIgnoreCase))
             {
                 lock (errLock)
                     lastError = trimmed.Length > 180 ? trimmed[..180] : trimmed;
@@ -252,17 +344,17 @@ public static partial class MacRemoteEngine
 
         if (ct.IsCancellationRequested)
         {
-            item.Status = "已取消";
+            item.State = QueueItemState.Canceled;
             item.SpeedInfo = string.Empty;
             _ = Task.Run(() => TryCleanupRemoteTempAsync(mac, macTmpPath));
-            return false;
+            return MacTranscodeOutcome.ItemFailed;
         }
 
         if (proc.ExitCode == 0)
         {
             item.ProgressPercent = 100;
-            item.Status = "已完成";
-            item.SpeedInfo = $"Mac 耗时 {sw.Elapsed:mm\\:ss}";
+            item.State = QueueItemState.Completed;
+            item.SpeedInfo = LocalizationManager.T("LocMsgMacElapsed", sw.Elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture));
             try
             {
                 if (File.Exists(finalWinPath))
@@ -282,13 +374,15 @@ public static partial class MacRemoteEngine
                 }
             }
             catch { }
-            return true;
+            return MacTranscodeOutcome.Success;
         }
 
-        item.Status = "失败";
-        item.ErrorMessage = string.IsNullOrWhiteSpace(lastError) ? $"Mac SSH 退出码 {proc.ExitCode}" : lastError;
-        item.SpeedInfo = string.Empty;
-        return false;
+        item.State = QueueItemState.Failed;
+        item.ErrorMessage = string.IsNullOrWhiteSpace(lastError) ? $"Mac SSH exit {proc.ExitCode}" : lastError;
+        item.SpeedInfo = ShortenError(item.ErrorMessage);
+
+        var isInfra = sawInfraError || proc.ExitCode is 255 or 127;
+        return isInfra ? MacTranscodeOutcome.InfraFailed : MacTranscodeOutcome.ItemFailed;
     }
 
     public static string BuildRemoteEncodeCommand(
@@ -337,7 +431,7 @@ public static partial class MacRemoteEngine
             if (cfg.FastStart && format == "av_mp4")
                 cmd.Add("--optimize");
 
-            if (item.AudioCount == 0 && item.IsProbed)
+            if (item.AudioCount == 0 && item.ProbeSucceeded)
             {
                 cmd.Add("--audio");
                 cmd.Add("none");
@@ -415,7 +509,7 @@ public static partial class MacRemoteEngine
                 }
             }
 
-            if (item.AudioCount == 0 && item.IsProbed)
+            if (item.AudioCount == 0 && item.ProbeSucceeded)
             {
                 cmd.Add("-an");
             }
@@ -463,6 +557,11 @@ public static partial class MacRemoteEngine
         "high" => $"{{ if sudo -n true 2>/dev/null; then sudo -n nice -n -5 {rawCmd}; else {rawCmd}; fi; }}",
         _ => rawCmd
     };
+
+    private static string[] SplitPrefixes(string raw)
+        => raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+              .Where(s => s.Length > 0)
+              .ToArray();
 
     private static ProcessStartInfo CreateSshProcessStartInfo(MacRemoteConfig mac, string remoteCmd, int connectTimeoutSec)
     {
@@ -534,6 +633,9 @@ public static partial class MacRemoteEngine
         if (sb.Length > 0)
             onLine(sb.ToString());
     }
+
+    private static string ShortenError(string msg)
+        => msg.Length <= 68 ? msg : msg[..65] + "...";
 
     private static string ShellQuote(string value)
         => "'" + value.Replace("'", "'\\''") + "'";

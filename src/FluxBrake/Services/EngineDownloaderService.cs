@@ -20,10 +20,10 @@ public static class EngineDownloaderService
 
         try
         {
-            progress?.Report((0, "正在查询 rigaya/NVEnc 最新版本..."));
+            progress?.Report((0, LocalizationManager.T("LocMsgDlChecking")));
             using var handler = new HttpClientHandler { UseProxy = true };
             using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("FluxBrake/1.0");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("FluxBrake/1.0.1");
 
             var json = await http.GetStringAsync(LatestReleaseApi, ct);
             using var doc = JsonDocument.Parse(json);
@@ -48,9 +48,9 @@ public static class EngineDownloaderService
             }
 
             if (string.IsNullOrWhiteSpace(downloadUrl))
-                return (false, string.Empty, "未在官方 Release 中找到 x64 安装包（NVEncC_*_x64.7z）。");
+                return (false, string.Empty, LocalizationManager.T("LocMsgDlNoAsset"));
 
-            progress?.Report((5, $"正在下载 NVEncC {tag}..."));
+            progress?.Report((5, LocalizationManager.T("LocMsgDlStart", tag ?? "latest")));
             using var resp = await http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
             resp.EnsureSuccessStatusCode();
 
@@ -68,12 +68,13 @@ public static class EngineDownloaderService
                     if (contentLen > 0)
                     {
                         var pct = 5.0 + (double)downloaded / contentLen * 80.0;
-                        progress?.Report((pct, $"正在下载 NVEncC {tag}：{PathNamingService.FormatBytes(downloaded)} / {PathNamingService.FormatBytes(contentLen)}"));
+                        progress?.Report((pct, LocalizationManager.T("LocMsgDlProgress", tag ?? "latest",
+                            PathNamingService.FormatBytes(downloaded), PathNamingService.FormatBytes(contentLen))));
                     }
                 }
             }
 
-            progress?.Report((88, "正在使用系统内置 tar.exe 解压..."));
+            progress?.Report((88, LocalizationManager.T("LocMsgDlExtracting")));
             var psi = new ProcessStartInfo
             {
                 FileName = "tar.exe",
@@ -88,16 +89,16 @@ public static class EngineDownloaderService
 
             using var proc = Process.Start(psi);
             if (proc is null)
-                return (false, string.Empty, "无法启动系统 tar.exe 解压归档。");
+                return (false, string.Empty, LocalizationManager.T("LocMsgDlNoTar"));
             var errText = await proc.StandardError.ReadToEndAsync(ct);
             await proc.WaitForExitAsync(ct);
 
             if (proc.ExitCode != 0)
-                return (false, string.Empty, $"解压失败：{errText.Trim()}");
+                return (false, string.Empty, LocalizationManager.T("LocMsgDlExtractFail", errText.Trim()));
 
             var exe = Directory.EnumerateFiles(targetDir, "NVEncC64.exe", SearchOption.AllDirectories).FirstOrDefault();
             if (string.IsNullOrWhiteSpace(exe))
-                return (false, string.Empty, "解压完成但未找到 NVEncC64.exe。");
+                return (false, string.Empty, LocalizationManager.T("LocMsgDlNoExe"));
 
             var exeDir = Path.GetDirectoryName(exe)!;
             if (!string.Equals(Path.GetFullPath(exeDir).TrimEnd('\\'), Path.GetFullPath(targetDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
@@ -115,18 +116,18 @@ public static class EngineDownloaderService
 
             try { File.Delete(archivePath); } catch { }
             var finalExe = Path.Combine(targetDir, "NVEncC64.exe");
-            progress?.Report((100, $"NVEncC {tag} 已就绪"));
-            return (true, finalExe, $"已成功安装 NVEncC {tag} 至 {finalExe}");
+            progress?.Report((100, LocalizationManager.T("LocMsgDlDoneStatus", tag ?? "latest")));
+            return (true, finalExe, LocalizationManager.T("LocMsgDlDoneMsg", tag ?? "latest", finalExe));
         }
         catch (OperationCanceledException)
         {
             TryDelete(archivePath);
-            return (false, string.Empty, "下载已取消。");
+            return (false, string.Empty, LocalizationManager.T("LocMsgDlCanceled"));
         }
         catch (Exception ex)
         {
             TryDelete(archivePath);
-            return (false, string.Empty, $"下载失败：{ex.Message}（可手动下载 NVEncC 放入 {targetDir} 后点击浏览指定）");
+            return (false, string.Empty, LocalizationManager.T("LocMsgDlFailed", ex.Message, targetDir));
         }
     }
 

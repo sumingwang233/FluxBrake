@@ -22,55 +22,55 @@
 
 ## 核心特性
 
-- **全显卡直通低 CPU 占用**：默认调用 `NVEncC64.exe` 执行 `--avhw` 硬件解码、显存内缩放与 H.265/H.264 硬件编码，并自动以 **Idle（最低进程优先级）** 运行，尽量避免干扰游戏、渲染或本地 AI 负载。
-- **兼容回退与原子写入**：遇到显卡不支持硬解的格式（如部分 AV1/VP8 源）自动回退到软解 + 显卡硬编；先写入 `.fluxtmp` 临时文件，成功后原子改名，中断不留残缺文件。
-- **递归扫描与智能命名**：支持拖放包含多层子目录的文件夹，自动忽略 `png/jpg/srt/ass` 等非视频后缀，内置防死循环保护（自动跳过输出目录内部文件）。支持 `{source_folder_name}`、`{relative_dir}`、`{source_path}` 路径模板，词首字母大写、下划线换空格以及冲突附加编号/跳过/覆盖。
-- **远程 macOS 协同与双机并行**：通过 SSH 公钥免密连接局域网或虚拟局域网内的 Mac，调用不受沙盒限制的 `HandBrakeCLI`（或 `ffmpeg`）发挥 Apple VideoToolbox 硬编算力；支持 **仅本机 / 仅远程 Mac / 双机并行** 三种调度模式。
-- **精简队列工作台与统一设置中心**：主界面仅保留核心队列、节点切换与「开始编码」，右上角配有圆形太阳/月亮主题切换按钮，右下角实时展示 NVEncC 与 GPU 状态；浅色/深色主题、预设、命名规则、扫描性能与远程 Mac 统一整合进左侧导航式 **设置** 面板，无需重启。
-- **隐私友好**：编码控制台输出仅保留在内存中显示，不写入硬盘日志文件，也不保存任何 SSH 明文密码。
+- **液态玻璃界面与流畅动效（v1.0.1）**：半透明磨砂玻璃卡片搭配柔和环境光晕与微动效反馈（深浅双色自适应，且不对文字父容器施加模糊以保持 ClearType 锐利）。
+- **精简队列与统一设置中心**：单行清爽顶栏配备节点切换、圆形太阳/月亮深浅主题按钮与圆形齿轮设置按钮；右下角实时显示 NVEncC 与 GPU 状态，常规、新手指南、预设、命名、扫描性能与远程 Mac 全部收进左侧导航式 **设置** 面板。
+- **新手引导与双机容错（v1.0.1）**：内置 **实时环境自检清单** 与 **「新手指南」** 分栏，缺少 `NVEncC64.exe` 或双机/远程 Mac 未填写共享目录映射时会在队列顶部直接提示跳转；双机并行时 Mac 不可用或路径不匹配会自动触发熔断并将任务放回本机队列继续，杜绝瞬间炸队。
+- **多语言与清晰字体（v1.0.1）**：安装器自动识别系统默认语言（含简体中文、英文、日、韩、德、法、西、俄）；应用内支持 **跟随系统 / 简体中文 / English** 实时切换无需重启，默认开启 **Display + ClearType** 锐利渲染并开放系统字体自定义选择。
+- **全显卡直通与五档优先级**：默认调用 `NVEncC64.exe` 执行 `--avhw` 硬解、显存缩放与 H.265/H.264 硬编；支持 Windows 五档优先级（`Idle` / `BelowNormal` / `Normal` / `AboveNormal` / `High`）及 Mac 四档优先级（`background` / `low` / `normal` / `high`）。
+- **兼容回退与安全音频**：遇到硬解不兼容源自动回退软解硬编；`ffprobe` 缺失或探测失败时安全保留音轨重编，不静默丢声；先写入唯一 `.fluxtmp` 临时文件，成功后原子改名。
+- **递归扫描、多盘符映射与隐私友好**：支持多层子目录拖放、排除图片/字幕及防死循环跳过输出目录；Mac 共享目录映射支持英文分号 `;` 同时配置多个盘符（如 `D:\;E:\` → `/Volumes/D;/Volumes/E`）；编码控制台仅保留在内存中，不写入硬盘日志或 SSH 明文密码。
 
 ## 架构概览
 
 ```mermaid
 flowchart LR
     U["拖放文件夹 / 批量队列"] --> S["递归扫描 + 排除非视频 + 防死循环"]
-    S --> Q["FluxBrake 调度队列"]
-    Q -->|"本机 NVIDIA"| N["NVEncC64 (--avhw / Idle 优先级)"]
+    S --> Q["FluxBrake 调度队列 (含预检与熔断)"]
+    Q -->|"本机 NVIDIA"| N["NVEncC64 (--avhw / 可选 5 档优先级)"]
     Q -->|"远程 macOS (SSH)"| M["HandBrakeCLI / ffmpeg (VideoToolbox)"]
-    N --> O["临时文件 -> 原子改名输出 (.mp4 / .mkv)"]
+    M -.->|"未就绪 / 连续异常自动回退"| N
+    N --> O["唯一临时文件 -> 原子改名输出 (.mp4 / .mkv)"]
     M --> O
 ```
 
 ## 安装与使用
 
-前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载：
+前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（`v1.0.1`）：
 
 | 发行包 | 适用场景 | 配置存储位置 |
 | :--- | :--- | :--- |
-| `FluxBrake-1.0.0-win-x64-Setup.exe` | 标准 Windows 安装（带开始菜单与可选桌面快捷方式） | `%APPDATA%\FluxBrake\config.json` |
-| `FluxBrake-1.0.0-win-x64-Portable.zip` | 解压即用便携版（含 `portable.mode` 标记） | 程序同级目录 `config.json` |
+| `FluxBrake-1.0.1-win-x64-Setup.exe` | 标准 Windows 安装（自动识别系统语言，含开始菜单与可选桌面快捷方式） | `%APPDATA%\FluxBrake\config.json` |
+| `FluxBrake-1.0.1-win-x64-Portable.zip` | 解压即用便携版（含 `portable.mode` 标记） | 程序同级目录 `config.json` |
 
 两个发行包均为 **自包含（Self-Contained）** 构建，目标电脑无需额外安装 .NET 运行时。
 
 ### 配置外部转码引擎（必需）
 
-为保持安装包轻巧并尊重上游许可，FluxBrake 不捆绑第三方二进制：
-
-1. **NVEncC（本机 NVIDIA 转码必需）**：打开软件点击右上角 **⚙ 设置 -> 常规与外观**，点击 **一键下载官方最新 NVEncC (x64)** 自动从 `rigaya/NVEnc` 拉取并解压；也可手动下载后点击 **浏览** 指定 `NVEncC64.exe`。
-2. **ffprobe（可选，推荐）**：将 `ffprobe.exe` 放入程序同级 `bin\` 目录或加入系统 `PATH`，用于转码前自动探测分辨率、旋转角与音轨信息。
+1. **NVEncC（本机 NVIDIA 转码必需）**：点击右上角 **齿轮图标（设置）→ 常规与外观**，点击 **一键下载官方最新 NVEncC (x64)** 自动从 `rigaya/NVEnc` 拉取并解压；也可手动下载后点击 **浏览** 指定 `NVEncC64.exe`。
+2. **ffprobe（可选，推荐）**：将 `ffprobe.exe` 放入程序同级 `bin\` 目录或加入系统 `PATH`，用于转码前自动探测分辨率、旋转角与音轨信息（缺失时会自动安全重编音轨）。
 
 ### 启用远程 macOS (Apple Silicon) 协同
 
-1. 在 Mac 上开启：**系统设置 -> 通用 -> 共享 -> 远程登录**。
-2. 在 Mac 终端安装命令行工具：`brew install handbrake`（如需备用可同时 `brew install ffmpeg`）。
-3. 在 Windows 与 Mac 配置 SSH 免密公钥登录，并将待转码目录与输出目录通过 SMB 挂载到 Mac。
-4. 在 FluxBrake 的 **⚙ 设置 -> 远程 Mac** 页填入 Mac IP、**英文短用户名**（Mac 终端执行 `whoami` 查看）及两端目录映射前缀，点击 **测试 Mac 连接与环境**。
+1. 在 Mac 上开启：**系统设置 → 通用 → 共享 → 远程登录**，运行 `brew install handbrake`，并记下 `whoami` 输出的英文短用户名。
+2. 在 Windows PowerShell 用 SSH 公钥配置免密登录（不要保留 `< >` 尖括号）。
+3. 通过 SMB 把 Windows 磁盘挂载到 Mac，进入 **设置 → 远程 Mac** 点击 **测试 Mac 连接与环境**，输出里的 `VOLUMES=` 会列出 Mac 当前挂载名。
+4. 即使系统层已挂载磁盘，也必须在第 2 步 **共享目录路径映射** 填入两端前缀（多盘符用 `;` 分隔，如 `D:\;E:\` → `/Volumes/D;/Volumes/E`）。
 
 > 提示：Apple VideoToolbox 的恒定质量刻度与 Windows NVENC **方向相反**，数值越大越清晰（默认 `60`）。
 
 ## 从源码构建
 
-需要 **.NET 10 SDK** 与 **Inno Setup 6**：
+需要 **.NET 10 SDK** 与 **Inno Setup 6**（脚本会在系统 `%TEMP%` 暂存构建中间产物，避免云盘/同步盘竞态冲突）：
 
 ```powershell
 git clone https://github.com/sumingwang233/FluxBrake.git

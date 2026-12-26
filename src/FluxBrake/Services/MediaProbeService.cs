@@ -43,7 +43,8 @@ public static class MediaProbeService
         var ffprobe = FindFfprobe(cfg);
         if (ffprobe is null)
         {
-            item.MediaInfoSummary = "未找到 ffprobe（将直接转码）";
+            item.MediaInfoSummary = LocalizationManager.T("LocProbeNoFfprobe");
+            item.ProbeSucceeded = false;
             item.IsProbed = true;
             return;
         }
@@ -72,7 +73,8 @@ public static class MediaProbeService
             using var proc = Process.Start(psi);
             if (proc is null)
             {
-                item.MediaInfoSummary = "探测跳过";
+                item.MediaInfoSummary = LocalizationManager.T("LocProbeSkipped");
+                item.ProbeSucceeded = false;
                 item.IsProbed = true;
                 return;
             }
@@ -85,7 +87,8 @@ public static class MediaProbeService
 
             if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(json))
             {
-                item.MediaInfoSummary = "探测失败（将尝试直转）";
+                item.MediaInfoSummary = LocalizationManager.T("LocProbeFailed");
+                item.ProbeSucceeded = false;
                 item.IsProbed = true;
                 return;
             }
@@ -139,11 +142,12 @@ public static class MediaProbeService
             if (!string.IsNullOrWhiteSpace(item.VideoCodec))
                 parts.Add(item.VideoCodec.ToUpperInvariant());
             if (audioCodecs.Count == 0)
-                parts.Add("无音轨");
+                parts.Add(LocalizationManager.T("LocProbeNoAudio"));
             else
                 parts.Add(string.Join("/", audioCodecs.Distinct().Select(c => c.ToUpperInvariant())));
 
-            item.MediaInfoSummary = parts.Count > 0 ? string.Join(" · ", parts) : "未知格式";
+            item.MediaInfoSummary = parts.Count > 0 ? string.Join(" · ", parts) : LocalizationManager.T("LocProbeUnknown");
+            item.ProbeSucceeded = true;
             item.IsProbed = true;
         }
         catch (OperationCanceledException)
@@ -152,7 +156,8 @@ public static class MediaProbeService
         }
         catch
         {
-            item.MediaInfoSummary = "探测跳过";
+            item.MediaInfoSummary = LocalizationManager.T("LocProbeSkipped");
+            item.ProbeSucceeded = false;
             item.IsProbed = true;
         }
     }

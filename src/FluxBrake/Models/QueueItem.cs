@@ -1,15 +1,30 @@
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using FluxBrake.Services;
 
 namespace FluxBrake.Models;
+
+public enum QueueItemState
+{
+    Waiting,
+    Probing,
+    EncodingHw,
+    EncodingSw,
+    EncodingMac,
+    Completed,
+    Skipped,
+    Failed,
+    Canceled
+}
 
 public sealed class QueueItem : INotifyPropertyChanged
 {
     private bool _isSelected = true;
     private string _outputPath = string.Empty;
-    private string _status = "等待中";
-    private string _mediaInfoSummary = "待探测";
+    private QueueItemState _state = QueueItemState.Waiting;
+    private string _status = LocalizationManager.FormatState(QueueItemState.Waiting);
+    private string _mediaInfoSummary = LocalizationManager.T("LocProbePending");
     private double _progressPercent;
     private string _speedInfo = string.Empty;
     private string _sizeSummary = string.Empty;
@@ -41,6 +56,20 @@ public sealed class QueueItem : INotifyPropertyChanged
     {
         get => _shouldSkip;
         set { if (_shouldSkip != value) { _shouldSkip = value; OnPropertyChanged(); } }
+    }
+
+    public QueueItemState State
+    {
+        get => _state;
+        set
+        {
+            if (_state != value)
+            {
+                _state = value;
+                OnPropertyChanged();
+            }
+            Status = LocalizationManager.FormatState(value);
+        }
     }
 
     public string Status
@@ -80,6 +109,7 @@ public sealed class QueueItem : INotifyPropertyChanged
     }
 
     public bool IsProbed { get; set; }
+    public bool ProbeSucceeded { get; set; }
     public string VideoCodec { get; set; } = string.Empty;
     public int Width { get; set; }
     public int Height { get; set; }
@@ -87,6 +117,15 @@ public sealed class QueueItem : INotifyPropertyChanged
     public int AudioCount { get; set; }
     public bool AllAudioAac { get; set; }
     public double DurationSeconds { get; set; }
+
+    public void RefreshLocalizedStatus()
+    {
+        Status = LocalizationManager.FormatState(_state);
+        if (!IsProbed)
+            MediaInfoSummary = LocalizationManager.T("LocProbePending");
+        else if (!ProbeSucceeded && string.IsNullOrWhiteSpace(VideoCodec))
+            MediaInfoSummary = LocalizationManager.T("LocProbeNoFfprobe");
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

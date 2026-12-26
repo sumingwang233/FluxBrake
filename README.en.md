@@ -22,21 +22,22 @@
 
 ## Features
 
-- **Full-GPU pipeline & low CPU impact**: Drives `NVEncC64.exe` with `--avhw` hardware decode, GPU scaling, and H.265/H.264 NVENC at **Idle** process priority by default so games and local AI workloads stay responsive.
-- **Safe fallback & atomic writes**: Automatically falls back to software decode + GPU encode for unsupported input codecs; encodes to `.fluxtmp` first and renames atomically on success.
-- **Recursive scan & smart naming**: Drag and drop nested folders while ignoring images/subtitles (`png`, `jpg`, `srt`, `ass`, etc.). Supports `{source_folder_name}`, `{relative_dir}`, and `{source_path}` path tokens, title-casing, underscore-to-space, conflict numbering/skip/overwrite, and an automatic loop guard that skips files inside the output root.
-- **Remote macOS offloading & dual-node parallelism**: Connects over key-based SSH to invoke `HandBrakeCLI` (or `ffmpeg`) with Apple VideoToolbox acceleration, supporting **Local NVIDIA / Remote Mac / Dual Parallel** queue modes.
-- **Clean queue workspace & unified Settings center**: Keeps the main window focused on the queue, node selector, and primary Start button, with a circular sun/moon theme toggle beside Settings and the live NVEncC/GPU status pill anchored at the bottom right. Appearance, presets, naming, scan performance, config path, and remote Mac options live neatly under a sidebar **Settings** view.
-- **Privacy first**: Console encoding output stays strictly in memory (never written to disk logs) and no SSH passwords are stored.
+- **Liquid Glass UI & smooth motion (v1.0.1)**: Translucent frosted glass panels over subtle radial ambient glows with tactile hover/press micro-interactions (adaptive Dark/Light modes while keeping ClearType typography razor sharp).
+- **Clean queue workspace & unified Settings center**: Single-row header with node switcher, circular Sun/Moon theme icon, and matching circular Gear Settings icon; live NVEncC/GPU status pill anchored at the bottom right.
+- **Built-in Quick Guide & Dual-Node Safeguards (v1.0.1)**: Includes a live readiness checklist, step-by-step Quick Guide, and smart top-of-queue alerts when `NVEncC64.exe` or remote Mac path mappings are missing. In Dual Parallel mode, unavailable Mac workers automatically trip a circuit breaker and re-queue items back to Local NVIDIA instead of failing the batch.
+- **Multi-language UI & Crisp Typography (v1.0.1)**: The installer auto-detects Windows display language (English, Simplified Chinese, Japanese, Korean, German, French, Spanish, Russian). Inside the app, switch live between **Follow System / 简体中文 / English**, enable **Display + ClearType** rendering by default, and pick any installed system font with live preview.
+- **Full-GPU pipeline & priority controls**: Drives `NVEncC64.exe` with `--avhw`, software fallback, safe audio re-encoding if `ffprobe` is absent, unique `.fluxtmp` atomic writes, Windows priority (`Idle` / `BelowNormal` / `Normal` / `AboveNormal` / `High`), and macOS priority (`background` / `low` / `normal` / `high`).
+- **Recursive scan & multi-drive Mac mapping**: Drag and drop nested folders while ignoring sidecars (`png`, `jpg`, `srt`, `ass`, etc.) and skipping the output root. Remote Mac mapping supports semicolon-separated multiple drives (e.g. `D:\;E:\` → `/Volumes/D;/Volumes/E`), and `Test Connection` lists live `/Volumes` mount names.
+- **Privacy first**: Live encoder console output stays strictly in memory (never written to disk logs) and no SSH passwords are stored.
 
 ## Installation
 
-Download from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
+Download `v1.0.1` from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
 
 | Package | Use Case | Config Location |
 | :--- | :--- | :--- |
-| `FluxBrake-1.0.0-win-x64-Setup.exe` | Standard Windows installer with Start Menu & optional desktop shortcut | `%APPDATA%\FluxBrake\config.json` |
-| `FluxBrake-1.0.0-win-x64-Portable.zip` | Extract-and-run portable edition (`portable.mode`) | `config.json` beside `FluxBrake.exe` |
+| `FluxBrake-1.0.1-win-x64-Setup.exe` | Standard Windows installer (auto-detects OS language, Start Menu & optional desktop shortcut) | `%APPDATA%\FluxBrake\config.json` |
+| `FluxBrake-1.0.1-win-x64-Portable.zip` | Extract-and-run portable edition (`portable.mode`) | `config.json` beside `FluxBrake.exe` |
 
 Both packages are **self-contained** (.NET runtime included).
 
@@ -44,12 +45,12 @@ Both packages are **self-contained** (.NET runtime included).
 
 Third-party binaries are intentionally not bundled:
 
-- **NVEncC64.exe (required for local GPU encoding)**: Open **⚙ Settings → General & Appearance** and click **Download latest NVEncC (x64)** to pull from `rigaya/NVEnc` and extract automatically with Windows built-in `tar.exe`, or browse to an existing binary.
+- **NVEncC64.exe (required for local GPU encoding)**: Click the top-right **Gear icon → General & Appearance** and choose **Download Latest NVEncC (x64)** to pull from `rigaya/NVEnc`, or browse to an existing binary.
 - **ffprobe.exe (optional, recommended)**: Place in `bin\` or add to `PATH` to inspect resolution, rotation, and audio streams before encoding.
 
 ## Building from Source
 
-Requires **.NET 10 SDK** and **Inno Setup 6**:
+Requires **.NET 10 SDK** and **Inno Setup 6** (intermediate build artifacts are staged under `%TEMP%` to avoid cloud/sync folder race conditions):
 
 ```powershell
 git clone https://github.com/sumingwang233/FluxBrake.git

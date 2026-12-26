@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using FluxBrake.Services;
 
 namespace FluxBrake.Models;
 
@@ -45,6 +46,10 @@ public sealed class MacRemoteConfig
 public sealed class AppConfig
 {
     public string Theme { get; set; } = "Dark";                  // Dark | Light
+    public string Language { get; set; } = "auto";               // auto | zh-CN | en-US
+    public string FontFamily { get; set; } = "auto";             // auto or installed font family name
+    public string FontRendering { get; set; } = "display";       // display | ideal
+    public bool HasCompletedOnboarding { get; set; } = false;
     public string ExecutionMode { get; set; } = "local_nvenc";   // local_nvenc | remote_mac | dual_parallel
 
     // External engine overrides (empty = auto-discover)
@@ -117,8 +122,8 @@ public sealed class AppConfig
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FluxBrake", "bin");
 
     public static string ConfigDisplayLabel => IsPortableMode
-        ? "便携模式：config.json"
-        : @"安装模式：%APPDATA%\FluxBrake\config.json";
+        ? LocalizationManager.T("LocConfigLabelPortable")
+        : LocalizationManager.T("LocConfigLabelInstalled");
 
     public static string GetDefaultOutputTemplate()
     {
@@ -180,6 +185,11 @@ public sealed class AppConfig
     {
         if (Theme is not ("Dark" or "Light"))
             Theme = "Dark";
+        if (Language is not ("auto" or "zh-CN" or "en-US"))
+            Language = "auto";
+        FontFamily = string.IsNullOrWhiteSpace(FontFamily) ? "auto" : FontFamily.Trim();
+        if (FontRendering is not ("display" or "ideal"))
+            FontRendering = "display";
         if (ExecutionMode is not ("local_nvenc" or "remote_mac" or "dual_parallel"))
             ExecutionMode = "local_nvenc";
         NvencPath = (NvencPath ?? string.Empty).Trim();
