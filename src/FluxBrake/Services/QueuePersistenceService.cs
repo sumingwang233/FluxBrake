@@ -54,7 +54,19 @@ public static class QueuePersistenceService
     public static void SaveUnfinished(IEnumerable<QueueItem> items, string? overridePath = null)
     {
         var path = string.IsNullOrWhiteSpace(overridePath) ? DefaultQueuePath : overridePath;
-        var unfinished = items
+        var unfinished = SnapshotUnfinished(items);
+        WriteUnfinishedSnapshot(unfinished, path);
+    }
+
+    public static Task SaveUnfinishedAsync(IEnumerable<QueueItem> items, string? overridePath = null)
+    {
+        var path = string.IsNullOrWhiteSpace(overridePath) ? DefaultQueuePath : overridePath;
+        var unfinished = SnapshotUnfinished(items);
+        return Task.Run(() => WriteUnfinishedSnapshot(unfinished, path));
+    }
+
+    private static List<PersistedQueueItem> SnapshotUnfinished(IEnumerable<QueueItem> items)
+        => items
             .Where(q => q.State is not (QueueItemState.Completed or QueueItemState.Skipped))
             .Where(q => !string.IsNullOrWhiteSpace(q.SourcePath))
             .Select(q => new PersistedQueueItem
@@ -81,6 +93,8 @@ public static class QueuePersistenceService
             })
             .ToList();
 
+    private static void WriteUnfinishedSnapshot(List<PersistedQueueItem> unfinished, string path)
+    {
         lock (FileLock)
         {
             if (unfinished.Count == 0)
@@ -197,7 +211,8 @@ public static class QueuePersistenceService
         QueueItemState.Probing or
         QueueItemState.EncodingHw or
         QueueItemState.EncodingSw or
-        QueueItemState.EncodingMac => QueueItemState.Waiting,
+        QueueItemState.EncodingMac or
+        QueueItemState.Paused => QueueItemState.Waiting,
         _ => state
     };
 

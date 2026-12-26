@@ -12,6 +12,7 @@ public enum QueueItemState
     EncodingHw,
     EncodingSw,
     EncodingMac,
+    Paused,
     Completed,
     Skipped,
     Failed,
@@ -32,6 +33,11 @@ public sealed class QueueItem : INotifyPropertyChanged
     private bool _shouldSkip;
     private long _inputBytes;
     private long _outputBytes;
+    private long _lastProgressTickMs;
+    private string _lastSpeedBadgeKind = "idle";
+    private bool _lastHasSpeedBadge;
+    private bool _lastHasErrorBadge;
+    private string _lastSpeedTooltip = string.Empty;
 
     public bool IsSelected
     {
@@ -102,15 +108,58 @@ public sealed class QueueItem : INotifyPropertyChanged
 
     private void NotifySpeedVisuals()
     {
-        OnPropertyChanged(nameof(SpeedBadgeKind));
-        OnPropertyChanged(nameof(HasSpeedBadge));
-        OnPropertyChanged(nameof(HasErrorBadge));
-        OnPropertyChanged(nameof(SpeedTooltip));
+        var kind = SpeedBadgeKind;
+        if (kind != _lastSpeedBadgeKind)
+        {
+            _lastSpeedBadgeKind = kind;
+            OnPropertyChanged(nameof(SpeedBadgeKind));
+        }
+        var hasBadge = HasSpeedBadge;
+        if (hasBadge != _lastHasSpeedBadge)
+        {
+            _lastHasSpeedBadge = hasBadge;
+            OnPropertyChanged(nameof(HasSpeedBadge));
+        }
+        var hasErr = HasErrorBadge;
+        if (hasErr != _lastHasErrorBadge)
+        {
+            _lastHasErrorBadge = hasErr;
+            OnPropertyChanged(nameof(HasErrorBadge));
+        }
+        var tip = SpeedTooltip;
+        if (!string.Equals(tip, _lastSpeedTooltip, StringComparison.Ordinal))
+        {
+            _lastSpeedTooltip = tip;
+            OnPropertyChanged(nameof(SpeedTooltip));
+        }
+    }
+
+    public void UpdateLiveProgress(double percent, string? speedInfo, bool force = false)
+    {
+        var clamped = Math.Clamp(percent, 0, 100);
+        if (!force)
+        {
+            var now = Environment.TickCount64;
+            var prev = Volatile.Read(ref _lastProgressTickMs);
+            if (now - prev < 200 && clamped < 99.9)
+                return;
+            Interlocked.Exchange(ref _lastProgressTickMs, now);
+        }
+        else
+        {
+            Interlocked.Exchange(ref _lastProgressTickMs, Environment.TickCount64);
+        }
+
+        if (Math.Abs(_progressPercent - clamped) >= 0.2 || force)
+            ProgressPercent = clamped;
+        if (speedInfo is not null && _speedInfo != speedInfo)
+            SpeedInfo = speedInfo;
     }
 
     public string SpeedBadgeKind => State switch
     {
         QueueItemState.Failed => "error",
+        QueueItemState.Paused => "paused",
         QueueItemState.Completed => "done",
         QueueItemState.Skipped => "skipped",
         QueueItemState.EncodingHw or QueueItemState.EncodingSw or QueueItemState.EncodingMac =>

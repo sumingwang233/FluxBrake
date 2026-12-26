@@ -25,6 +25,7 @@
 - **液态玻璃界面与流畅动效（v1.0.1）**：Windows 11 亚克力毛玻璃透底与柔和环境光晕、微动效反馈（深浅双色自适应，支持在 **设置 → 常规与外观** 自定义背景不透明度 `35%–100%`，默认 `82%`，且不对文字父容器施加模糊以保持 ClearType 锐利）。
 - **精简队列与统一设置中心**：单行清爽顶栏配备节点切换、圆形太阳/月亮深浅主题按钮与圆形齿轮设置按钮；右下角实时显示 NVEncC 与 GPU 状态，常规、新手指南、预设、命名、扫描性能与远程 Mac 全部收进左侧导航式 **设置** 面板。
 - **新手引导与双机容错（v1.0.1）**：内置 **实时环境自检清单** 与 **「新手指南」** 分栏，缺少 `NVEncC64.exe` 或双机/远程 Mac 未填写共享目录映射时会在队列顶部直接提示跳转；双机并行时 Mac 不可用或路径不匹配会自动触发熔断并将任务放回本机队列继续，杜绝瞬间炸队。
+- **性能流畅度优化与真暂停/继续（v1.0.4）**：控制台改为 `250 ms` 定时合并刷新且折叠时不渲染文本框、禁用 Undo 缓存；任务进度通知节流为 `200 ms` 且仅状态变化时触发徽章重算；`DataGrid` 启用固定行高（`38px`）与行列回收虚拟化，移除滚动重绘几何裁剪，`queue.json` 改为后台防抖异步落盘，彻底解决大队列滚动与展开实时输出的数秒卡顿；新增 **「暂停 / 继续」即时挂起按钮**（Windows `NtSuspendProcess` / Mac 递归进程树 `SIGSTOP`/`SIGCONT`，零 CPU/GPU 占用且保留当前进度），并将原「本条后暂停」更名为 **「当前完后暂停」**，修复并发循环未在取任务前检查的问题并显示实时倒数状态。
 - **Mac 本地缓存流水线、容错重试、报错日志与队列恢复（v1.0.3）**：远程 Mac 默认先将源片暂存至本机 SSD（`/tmp/fluxbrake_cache`），在本地完成编解码与 `faststart` 后再回传并自动清理，消除无线 SMB 卡顿；`HandBrakeCLI` 开启 `--enable-hw-decoding videotoolbox`，`ffmpeg` 开启 `-hwaccel videotoolbox`、`scale_vt` 与 `-allow_sw 0 -power_efficient 0`（选 `Speed` 附带 `-prio_speed 1`），不兼容源自动回退软解；本机遇到 `Invalid NAL unit size` 等坏帧/损坏音频包时自动触发容错重试（`fflags:+discardcorrupt+genpts`、`err_detect:ignore_err`、`--audio-ignore-decode-error 100`）；新增 **退出时记住未完成队列**（仅存本机 `queue.json`，完成或清空后自动删除）与 **任务失败/报错日志记录**（默认存于程序目录 `logs\`，可在设置中自定义路径）；精简顶栏（移除重复 Logo/应用名与输出路径胶囊，将预设参数胶囊移至左上角）；「体积变化」升级为 **原/现比例条 + 百分比胶囊**，「速度 / 耗时 / 错误」升级为 **分状态微标签与悬停详情**。
 - **无缝覆盖升级（v1.0.2）**：安装器自动检测已安装的旧版本（含跨用户/系统权限安装与便携目录），沿用原路径、平滑关闭运行中进程并清理临时残留，完整保留用户配置与 `bin\` 目录；新增 **本机 1–4 路 / 远程 Mac 1–3 路并发转码** 选项（线程安全队列与占位锁）；并修复浅色模式下下拉框选中高亮文字对比度问题。
 - **多语言与清晰字体（v1.0.1）**：安装器自动识别系统默认语言（含简体中文、英文、日、韩、德、法、西、俄）；应用内支持 **跟随系统 / 简体中文 / English** 实时切换无需重启，默认开启 **Display + ClearType** 锐利渲染并开放系统字体自定义选择。
@@ -47,12 +48,12 @@ flowchart LR
 
 ## 安装与使用
 
-前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（`v1.0.3`）：
+前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（`v1.0.4`）：
 
 | 发行包 | 适用场景 | 配置存储位置 |
 | :--- | :--- | :--- |
-| `FluxBrake-1.0.3-win-x64-Setup.exe` | 标准 Windows 安装（自动识别系统语言，含开始菜单与可选桌面快捷方式） | `%APPDATA%\FluxBrake\config.json` |
-| `FluxBrake-1.0.3-win-x64-Portable.zip` | 解压即用便携版（含 `portable.mode` 标记） | 程序同级目录 `config.json` |
+| `FluxBrake-1.0.4-win-x64-Setup.exe` | 标准 Windows 安装（自动识别系统语言，含开始菜单与可选桌面快捷方式） | `%APPDATA%\FluxBrake\config.json` |
+| `FluxBrake-1.0.4-win-x64-Portable.zip` | 解压即用便携版（含 `portable.mode` 标记） | 程序同级目录 `config.json` |
 
 两个发行包均为 **自包含（Self-Contained）** 构建，目标电脑无需额外安装 .NET 运行时。
 

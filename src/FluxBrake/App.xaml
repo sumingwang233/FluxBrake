@@ -7,14 +7,18 @@
         <FontFamily x:Key="AppFontFamily">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
 
         <!-- Default Simplified Chinese strings (overridden live by LocalizationManager) -->
-        <sys:String x:Key="LocWindowTitle">FluxBrake - GPU 批量视频转码</sys:String>
+        <sys:String x:Key="LocWindowTitle">FluxBrake</sys:String>
         <sys:String x:Key="LocExecLocal">本机 NVIDIA</sys:String>
         <sys:String x:Key="LocExecMac">远程 Mac</sys:String>
         <sys:String x:Key="LocExecDual">双机并行</sys:String>
         <sys:String x:Key="LocTipExecMode">选择转码执行节点</sys:String>
         <sys:String x:Key="LocBtnStart">开始编码</sys:String>
-        <sys:String x:Key="LocBtnPauseAfter">本条后暂停</sys:String>
-        <sys:String x:Key="LocTipPauseAfter">当前视频转完后自动暂停队列</sys:String>
+        <sys:String x:Key="LocBtnPauseNow">暂停</sys:String>
+        <sys:String x:Key="LocBtnResumeNow">继续</sys:String>
+        <sys:String x:Key="LocTipPauseNow">立即挂起当前所有转码进程（不占 CPU/GPU，进度完整保留）</sys:String>
+        <sys:String x:Key="LocTipResumeNow">从刚才暂停的进度原地恢复转码</sys:String>
+        <sys:String x:Key="LocBtnPauseAfter">当前完后暂停</sys:String>
+        <sys:String x:Key="LocTipPauseAfter">不再开始新任务，等当前进行中的所有视频转完后自动暂停队列</sys:String>
         <sys:String x:Key="LocBtnStop">停止</sys:String>
         <sys:String x:Key="LocTipThemeToLight">切换为浅色模式</sys:String>
         <sys:String x:Key="LocTipThemeToDark">切换为深色模式</sys:String>
@@ -65,6 +69,7 @@
         <sys:String x:Key="LocStateEncodingHw">硬解硬编中</sys:String>
         <sys:String x:Key="LocStateEncodingSw">软解硬编中</sys:String>
         <sys:String x:Key="LocStateEncodingMac">Mac 编码中</sys:String>
+        <sys:String x:Key="LocStatePaused">已暂停</sys:String>
         <sys:String x:Key="LocStateCompleted">已完成</sys:String>
         <sys:String x:Key="LocStateSkipped">已跳过</sys:String>
         <sys:String x:Key="LocStateFailed">失败</sys:String>
@@ -131,7 +136,14 @@
         <sys:String x:Key="LocBtnOpenConfigDir">打开配置目录</sys:String>
         <sys:String x:Key="LocConfigLabelPortable">便携模式：config.json（程序同级目录）</sys:String>
         <sys:String x:Key="LocConfigLabelInstalled">安装模式：%APPDATA%\FluxBrake\config.json</sys:String>
-        <sys:String x:Key="LocPrivacyNote">实时编码输出仅保存在内存中，不会向硬盘写入编码历史日志，也不存储任何 SSH 明文密码。</sys:String>
+        <sys:String x:Key="LocChkRememberQueue">退出时自动记住未完成队列（仅存本机 queue.json，完成或清空后自动删除）</sys:String>
+        <sys:String x:Key="LocChkMacLocalCache">启用 Mac 本地 SSD 缓存流水线（避免 SMB 卡顿与 faststart 重复写网盘）</sys:String>
+        <sys:String x:Key="LocChkMacHwDecode">启用 VideoToolbox 全链路硬解与硬缩放（不兼容源自动回退软解）</sys:String>
+        <sys:String x:Key="LocChkEnableErrorLog">记录任务失败 / 报错日志到本地文件（默认存于程序目录 logs 子文件夹）</sys:String>
+        <sys:String x:Key="LocLblErrorLogDir">报错日志目录：</sys:String>
+        <sys:String x:Key="LocTipErrorLogDir">留空默认存放于程序安装目录下的 logs 子文件夹（如只读则自动回退到 LocalAppData）</sys:String>
+        <sys:String x:Key="LocBtnOpenDir">打开</sys:String>
+        <sys:String x:Key="LocPrivacyNote">实时编码输出仅保存在内存中，不保存 SSH 密码。未完成队列（queue.json）与失败报错日志（logs）仅按上方开关保存在本机，未完成队列在完成或清空后自动删除。</sys:String>
         <sys:String x:Key="LocSecVideoTitle">视频与音频预设（本机 NVEncC）</sys:String>
         <sys:String x:Key="LocCardQuickPresets">快捷预设</sys:String>
         <sys:String x:Key="LocPresetBalanced">均衡 720p (推荐)</sys:String>
@@ -1369,7 +1381,6 @@
         </Style>
 
         <Style TargetType="DataGridRow">
-            <Setter Property="MinHeight" Value="36"/>
             <Style.Triggers>
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="{DynamicResource GridSelectedBrush}"/>

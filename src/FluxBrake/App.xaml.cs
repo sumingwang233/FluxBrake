@@ -205,7 +205,8 @@ public partial class App : Application
             "tok12345");
         if (!cmd.Contains("vt_h265_10bit") || !cmd.Contains("-q 60") || !cmd.Contains("--optimize") || !cmd.Contains("ca_aac") ||
             !cmd.Contains("--enable-hw-decoding videotoolbox") || !cmd.Contains("/tmp/fluxbrake_cache/tok12345") ||
-            !cmd.Contains("trap 'rm -rf") || !cmd.Contains("SW decode"))
+            !cmd.Contains("/tmp/fluxbrake_pids/tok12345.pid") || !cmd.Contains("wait \"$ENC_PID\"") ||
+            !cmd.Contains("trap 'rm -f \"$PID_FILE\"") || !cmd.Contains("SW decode"))
         {
             Console.WriteLine($"[FAIL] Unexpected Mac HandBrakeCLI command: {cmd}");
             return 1;
@@ -253,7 +254,40 @@ public partial class App : Application
             Console.WriteLine($"[FAIL] QueueItem error badge: kind={visItem.SpeedBadgeKind}");
             return 1;
         }
-        Console.WriteLine("[TEST] QueueItem size-bar & speed/error visual badges OK");
+        visItem.State = QueueItemState.Paused;
+        LocalizationManager.ApplyLanguage("zh-CN");
+        visItem.RefreshLocalizedStatus();
+        if (visItem.Status != "已暂停" || visItem.SpeedBadgeKind != "paused")
+        {
+            Console.WriteLine($"[FAIL] Paused state zh-CN: status={visItem.Status} kind={visItem.SpeedBadgeKind}");
+            return 1;
+        }
+        LocalizationManager.ApplyLanguage("en-US");
+        visItem.RefreshLocalizedStatus();
+        if (visItem.Status != "Paused")
+        {
+            Console.WriteLine($"[FAIL] Paused state en-US: status={visItem.Status}");
+            return 1;
+        }
+        LocalizationManager.ApplyLanguage("zh-CN");
+        var thrItem = new QueueItem { SourcePath = @"D:\Videos\thr.mp4", State = QueueItemState.EncodingHw };
+        var propHits = 0;
+        thrItem.PropertyChanged += (_, _) => propHits++;
+        thrItem.UpdateLiveProgress(10, "50 fps", force: true);
+        var hitsAfterFirst = propHits;
+        thrItem.UpdateLiveProgress(10.5, "51 fps", force: false);
+        if (propHits != hitsAfterFirst)
+        {
+            Console.WriteLine($"[FAIL] UpdateLiveProgress should throttle rapid ticks: first={hitsAfterFirst} second={propHits}");
+            return 1;
+        }
+        thrItem.UpdateLiveProgress(100, "00:12", force: true);
+        if (thrItem.ProgressPercent < 99.9 || thrItem.SpeedInfo != "00:12")
+        {
+            Console.WriteLine($"[FAIL] UpdateLiveProgress force failed: pct={thrItem.ProgressPercent} speed={thrItem.SpeedInfo}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] QueueItem size-bar, paused badge & progress throttling OK");
 
         // Test QueuePersistenceService atomic roundtrip & auto-delete
         var tmpQDir = Path.Combine(Path.GetTempPath(), $"fb_qtest_{Guid.NewGuid():N}");
@@ -272,7 +306,7 @@ public partial class App : Application
             [
                 new QueueItem { SourcePath = realA, State = QueueItemState.EncodingMac },
                 new QueueItem { SourcePath = realB, State = QueueItemState.Failed, ErrorMessage = "boom" },
-                new QueueItem { SourcePath = missingC, State = QueueItemState.Waiting },
+                new QueueItem { SourcePath = missingC, State = QueueItemState.Paused },
                 new QueueItem { SourcePath = doneD, State = QueueItemState.Completed }
             ], qPath);
             if (!File.Exists(qPath)) { Console.WriteLine("[FAIL] queue.json not written"); return 1; }
@@ -282,9 +316,17 @@ public partial class App : Application
                 Console.WriteLine($"[FAIL] Queue restore mismatch: count={loaded.Count} missing={missingCnt} s0={loaded.FirstOrDefault()?.State}");
                 return 1;
             }
+            var pausedSaveItem = new QueueItem { SourcePath = realA, State = QueueItemState.Paused };
+            QueuePersistenceService.SaveUnfinished([pausedSaveItem], qPath);
+            var (pausedLoaded, _) = QueuePersistenceService.Load(qPath);
+            if (pausedLoaded.Count != 1 || pausedLoaded[0].State != QueueItemState.Waiting)
+            {
+                Console.WriteLine($"[FAIL] Paused should restore as Waiting, got {pausedLoaded.FirstOrDefault()?.State}");
+                return 1;
+            }
             QueuePersistenceService.SaveUnfinished([new QueueItem { SourcePath = doneD, State = QueueItemState.Completed }], qPath);
             if (File.Exists(qPath)) { Console.WriteLine("[FAIL] queue.json should auto-delete when no unfinished items remain"); return 1; }
-            Console.WriteLine("[TEST] QueuePersistenceService roundtrip & auto-delete OK");
+            Console.WriteLine("[TEST] QueuePersistenceService roundtrip (incl. Paused->Waiting) & auto-delete OK");
         }
         finally
         {
@@ -358,6 +400,41 @@ public partial class App : Application
         {
             try { Directory.Delete(tmpLogDir, true); } catch { }
         }
+
+        // Test ProcessPauseController gate, drain flag & Mac recursive signal command
+        var pc = new ProcessPauseController();
+        if (!pc.WaitIfPausedAsync(CancellationToken.None).IsCompleted)
+        {
+            Console.WriteLine("[FAIL] ProcessPauseController should start unpaused");
+            return 1;
+        }
+        pc.SetInstantPausedAsync(true).GetAwaiter().GetResult();
+        var waitTask = pc.WaitIfPausedAsync(CancellationToken.None);
+        if (waitTask.IsCompleted)
+        {
+            Console.WriteLine("[FAIL] WaitIfPausedAsync must block while paused");
+            return 1;
+        }
+        pc.IsDrainPauseRequested = true;
+        if (!pc.IsDrainPauseRequested)
+        {
+            Console.WriteLine("[FAIL] IsDrainPauseRequested did not stick");
+            return 1;
+        }
+        pc.SetInstantPausedAsync(false).GetAwaiter().GetResult();
+        if (!waitTask.Wait(TimeSpan.FromSeconds(2)))
+        {
+            Console.WriteLine("[FAIL] WaitIfPausedAsync did not unblock on resume");
+            return 1;
+        }
+        var sigStop = ProcessPauseController.BuildMacSignalCommand("tok_99", "STOP");
+        var sigCont = ProcessPauseController.BuildMacSignalCommand("tok_99", "CONT");
+        if (!sigStop.Contains("/tmp/fluxbrake_pids/tok_99.pid") || !sigStop.Contains("-STOP") || !sigStop.Contains("awk -v r=") || !sigCont.Contains("-CONT"))
+        {
+            Console.WriteLine($"[FAIL] Unexpected Mac signal command: {sigStop}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] ProcessPauseController gate, drain flag & Mac signal cmd OK");
 
         Console.WriteLine("[TEST] Priority, language, font & onboarding options OK");
         Console.WriteLine($"[TEST] StorageMode Portable={AppConfig.IsPortableMode} ConfigPath={AppConfig.DefaultConfigPath}");

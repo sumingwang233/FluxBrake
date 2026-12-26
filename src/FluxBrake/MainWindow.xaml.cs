@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using FluxBrake.Models;
 using FluxBrake.Services;
@@ -27,7 +28,12 @@ public partial class MainWindow : Window
     private string _alertTargetSection = "guide";
     private string _lastGpuBanner = string.Empty;
     private CancellationTokenSource? _cts;
+    private ProcessPauseController? _pauseCtrl;
+    private readonly object _consoleLock = new();
     private readonly Queue<string> _consoleLines = new();
+    private volatile bool _consoleDirty;
+    private readonly DispatcherTimer _consoleTimer;
+    private readonly DispatcherTimer _persistTimer;
     private const int MaxConsoleLines = 180;
 
     public MainWindow(string[] startupPaths, AppConfig? preloadedConfig = null)
@@ -35,6 +41,27 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         _config = preloadedConfig ?? AppConfig.Load();
+
+        _consoleTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _consoleTimer.Tick += (_, _) => FlushConsoleToUi(force: false);
+
+        _persistTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(1200)
+        };
+        _persistTimer.Tick += (_, _) =>
+        {
+            _persistTimer.Stop();
+            if (!_queueRestored) return;
+            if (_config.RememberQueue)
+                _ = QueuePersistenceService.SaveUnfinishedAsync(_queue);
+            else
+                QueuePersistenceService.Clear();
+        };
+
         QueueGrid.ItemsSource = _queue;
         LstExcludedExt.ItemsSource = _excludedExts;
 
@@ -556,13 +583,22 @@ public partial class MainWindow : Window
         {
             BtnStart.Visibility = Visibility.Collapsed;
             BtnStart.IsEnabled = false;
+            BtnInstantPause.Content = LocalizationManager.T("LocBtnPauseNow");
+            BtnInstantPause.ToolTip = LocalizationManager.T("LocTipPauseNow");
+            BtnInstantPause.IsEnabled = true;
+            BtnInstantPause.Visibility = Visibility.Visible;
             BtnPauseAfter.IsChecked = false;
             BtnPauseAfter.Visibility = Visibility.Visible;
             BtnStop.IsEnabled = true;
             BtnStop.Visibility = Visibility.Visible;
+            _consoleTimer.Start();
         }
         else
         {
+            _consoleTimer.Stop();
+            FlushConsoleToUi(force: false);
+            BtnInstantPause.Visibility = Visibility.Collapsed;
+            BtnInstantPause.IsEnabled = false;
             BtnPauseAfter.Visibility = Visibility.Collapsed;
             BtnPauseAfter.IsChecked = false;
             BtnStop.IsEnabled = false;
@@ -570,6 +606,61 @@ public partial class MainWindow : Window
             BtnStart.IsEnabled = true;
             BtnStart.Visibility = Visibility.Visible;
         }
+    }
+
+    private void UpdateRunningPauseBanner()
+    {
+        if (!_isEncoding || _pauseCtrl is null)
+            return;
+
+        if (_pauseCtrl.IsInstantPaused)
+        {
+            var active = _pauseCtrl.ActiveTotalCount;
+            BtnInstantPause.Content = LocalizationManager.T("LocBtnResumeNow");
+            BtnInstantPause.ToolTip = LocalizationManager.T("LocTipResumeNow");
+            OverallStatusText.Text = LocalizationManager.T("LocMsgInstantPaused", active);
+            StatusBarText.Text = LocalizationManager.T("LocStatusInstantPaused");
+        }
+        else if (_pauseCtrl.IsDrainPauseRequested)
+        {
+            var active = _pauseCtrl.ActiveTotalCount;
+            BtnInstantPause.Content = LocalizationManager.T("LocBtnPauseNow");
+            BtnInstantPause.ToolTip = LocalizationManager.T("LocTipPauseNow");
+            OverallStatusText.Text = LocalizationManager.T("LocMsgDrainPauseActive", active);
+            StatusBarText.Text = LocalizationManager.T("LocStatusDrainPause", active);
+        }
+        else
+        {
+            BtnInstantPause.Content = LocalizationManager.T("LocBtnPauseNow");
+            BtnInstantPause.ToolTip = LocalizationManager.T("LocTipPauseNow");
+        }
+    }
+
+    private async void BtnInstantPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_isEncoding || _pauseCtrl is null)
+            return;
+
+        BtnInstantPause.IsEnabled = false;
+        try
+        {
+            await _pauseCtrl.SetInstantPausedAsync(!_pauseCtrl.IsInstantPaused);
+            UpdateRunningPauseBanner();
+        }
+        finally
+        {
+            if (_isEncoding)
+                BtnInstantPause.IsEnabled = true;
+        }
+    }
+
+    private void BtnPauseAfter_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_isEncoding || _pauseCtrl is null)
+            return;
+
+        _pauseCtrl.IsDrainPauseRequested = BtnPauseAfter.IsChecked == true;
+        UpdateRunningPauseBanner();
     }
 
     private void UpdateConfigSummaryPills()
@@ -708,6 +799,15 @@ public partial class MainWindow : Window
     {
         if (!_queueRestored)
             return;
+        _persistTimer.Stop();
+        _persistTimer.Start();
+    }
+
+    private void FlushPersistQueueSync()
+    {
+        _persistTimer.Stop();
+        if (!_queueRestored)
+            return;
         if (_config.RememberQueue)
             QueuePersistenceService.SaveUnfinished(_queue);
         else
@@ -752,7 +852,7 @@ public partial class MainWindow : Window
     private void ChkRememberQueue_Click(object sender, RoutedEventArgs e)
     {
         SaveUiToConfig();
-        PersistQueueIfNeeded();
+        FlushPersistQueueSync();
     }
 
     private void BtnBrowseErrorLogDir_Click(object sender, RoutedEventArgs e)
@@ -876,7 +976,7 @@ public partial class MainWindow : Window
             foreach (var item in added)
             {
                 await MediaProbeService.ProbeAsync(item, _config);
-                Dispatcher.Invoke(() =>
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
                 {
                     if (item.State == QueueItemState.Waiting)
                     {
@@ -915,16 +1015,6 @@ public partial class MainWindow : Window
     private void Window_DragLeave(object sender, DragEventArgs e)
     {
         SetDragHighlight(false);
-    }
-
-    private void QueueGrid_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (QueueGrid.ActualWidth > 0 && QueueGrid.ActualHeight > 0)
-        {
-            var clip = new RectangleGeometry(new Rect(0, 0, QueueGrid.ActualWidth, QueueGrid.ActualHeight), 13, 13);
-            clip.Freeze();
-            QueueGrid.Clip = clip;
-        }
     }
 
     private async void BtnOpenFolder_Click(object sender, RoutedEventArgs e)
@@ -982,6 +1072,8 @@ public partial class MainWindow : Window
         }
 
         _cts = new CancellationTokenSource();
+        _pauseCtrl = new ProcessPauseController();
+        _pauseCtrl.StateChanged += () => Dispatcher.BeginInvoke(DispatcherPriority.Background, UpdateRunningPauseBanner);
         SetEncodingUiState(true);
         OverallProgressBar.Value = 0;
         OverallProgressText.Text = $"0 / {targets.Count}";
@@ -992,6 +1084,7 @@ public partial class MainWindow : Window
         var finished = 0;
         var total = targets.Count;
         var ct = _cts.Token;
+        var pauseCtrl = _pauseCtrl;
 
         var reserveLock = new object();
         var reservedOutputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1005,7 +1098,7 @@ public partial class MainWindow : Window
         var macWorkers = Math.Clamp(_config.MacRemote.Concurrency, 1, 3);
         var macHintLogged = 0;
 
-        bool IsPauseAfterChecked() => Dispatcher.Invoke(() => BtnPauseAfter.IsChecked == true);
+        bool IsPauseAfterChecked() => pauseCtrl.IsDrainPauseRequested;
 
         void MaybeLogMacBinaryHint(string errText)
         {
@@ -1053,6 +1146,11 @@ public partial class MainWindow : Window
                 {
                     while (!ct.IsCancellationRequested)
                     {
+                        try { await pauseCtrl.WaitIfPausedAsync(ct); }
+                        catch (OperationCanceledException) { break; }
+                        if (pauseCtrl.IsDrainPauseRequested)
+                            break;
+
                         QueueItem? item = null;
                         if (localOnlyQueue.TryDequeue(out var localItem))
                             item = localItem;
@@ -1067,13 +1165,13 @@ public partial class MainWindow : Window
                             continue;
                         }
 
-                        var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
+                        var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                         if (item.State == QueueItemState.Skipped) Interlocked.Increment(ref skipped);
                         else if (success) Interlocked.Increment(ref ok);
                         else if (!ct.IsCancellationRequested) Interlocked.Increment(ref failed);
 
                         var doneNow = Interlocked.Increment(ref finished);
-                        Dispatcher.Invoke(() =>
+                        _ = Dispatcher.BeginInvoke(() =>
                         {
                             OverallProgressBar.Value = (double)doneNow / total * 100.0;
                             OverallProgressText.Text = $"{doneNow} / {total}";
@@ -1089,15 +1187,22 @@ public partial class MainWindow : Window
                 {
                     try
                     {
-                        while (!ct.IsCancellationRequested && !Volatile.Read(ref macTripped) && sharedQueue.TryDequeue(out var item))
+                        while (!ct.IsCancellationRequested && !Volatile.Read(ref macTripped))
                         {
+                            try { await pauseCtrl.WaitIfPausedAsync(ct); }
+                            catch (OperationCanceledException) { break; }
+                            if (pauseCtrl.IsDrainPauseRequested)
+                                break;
+                            if (!sharedQueue.TryDequeue(out var item))
+                                break;
+
                             if (!MacRemoteEngine.CanHandleSource(item, _config))
                             {
                                 localOnlyQueue.Enqueue(item);
                                 continue;
                             }
 
-                            var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
+                            var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                             if (outcome == MacTranscodeOutcome.InfraFailed && !ct.IsCancellationRequested)
                             {
                                 var errText = item.ErrorMessage;
@@ -1131,7 +1236,7 @@ public partial class MainWindow : Window
                             }
 
                             var doneNow = Interlocked.Increment(ref finished);
-                            Dispatcher.Invoke(() =>
+                            _ = Dispatcher.BeginInvoke(() =>
                             {
                                 OverallProgressBar.Value = (double)doneNow / total * 100.0;
                                 OverallProgressText.Text = $"{doneNow} / {total}";
@@ -1174,11 +1279,18 @@ public partial class MainWindow : Window
                     for (var i = 0; i < total; i++)
                     {
                         if (ct.IsCancellationRequested) break;
+                        try { await pauseCtrl.WaitIfPausedAsync(ct); }
+                        catch (OperationCanceledException) { break; }
+                        if (IsPauseAfterChecked())
+                        {
+                            OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
+                            break;
+                        }
                         var item = targets[i];
                         OverallStatusText.Text = $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}";
                         StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
 
-                        var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
+                        var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                         if (outcome == MacTranscodeOutcome.Skipped) { skipped++; consecutiveInfra = 0; }
                         else if (outcome == MacTranscodeOutcome.Success) { ok++; consecutiveInfra = 0; }
                         else if (!ct.IsCancellationRequested)
@@ -1222,9 +1334,16 @@ public partial class MainWindow : Window
 
                     async Task RunMacPoolWorkerAsync()
                     {
-                        while (!ct.IsCancellationRequested && !Volatile.Read(ref stoppedByInfra) && workQueue.TryDequeue(out var item))
+                        while (!ct.IsCancellationRequested && !Volatile.Read(ref stoppedByInfra))
                         {
-                            var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
+                            try { await pauseCtrl.WaitIfPausedAsync(ct); }
+                            catch (OperationCanceledException) { break; }
+                            if (pauseCtrl.IsDrainPauseRequested)
+                                break;
+                            if (!workQueue.TryDequeue(out var item))
+                                break;
+
+                            var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                             if (outcome == MacTranscodeOutcome.Skipped) { Interlocked.Increment(ref skipped); Interlocked.Exchange(ref consecutiveInfra, 0); }
                             else if (outcome == MacTranscodeOutcome.Success) { Interlocked.Increment(ref ok); Interlocked.Exchange(ref consecutiveInfra, 0); }
                             else if (!ct.IsCancellationRequested)
@@ -1243,7 +1362,7 @@ public partial class MainWindow : Window
                             }
 
                             var doneNow = Interlocked.Increment(ref finished);
-                            Dispatcher.Invoke(() =>
+                            _ = Dispatcher.BeginInvoke(() =>
                             {
                                 OverallProgressBar.Value = (double)doneNow / total * 100.0;
                                 OverallProgressText.Text = $"{doneNow} / {total}";
@@ -1277,11 +1396,18 @@ public partial class MainWindow : Window
                     for (var i = 0; i < total; i++)
                     {
                         if (ct.IsCancellationRequested) break;
+                        try { await pauseCtrl.WaitIfPausedAsync(ct); }
+                        catch (OperationCanceledException) { break; }
+                        if (IsPauseAfterChecked())
+                        {
+                            OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
+                            break;
+                        }
                         var item = targets[i];
                         OverallStatusText.Text = $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}";
                         StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
 
-                        var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
+                        var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                         if (item.State == QueueItemState.Skipped) skipped++;
                         else if (success) ok++;
                         else if (!ct.IsCancellationRequested) failed++;
@@ -1305,15 +1431,22 @@ public partial class MainWindow : Window
 
                     async Task RunLocalPoolWorkerAsync()
                     {
-                        while (!ct.IsCancellationRequested && workQueue.TryDequeue(out var item))
+                        while (!ct.IsCancellationRequested)
                         {
-                            var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
+                            try { await pauseCtrl.WaitIfPausedAsync(ct); }
+                            catch (OperationCanceledException) { break; }
+                            if (pauseCtrl.IsDrainPauseRequested)
+                                break;
+                            if (!workQueue.TryDequeue(out var item))
+                                break;
+
+                            var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                             if (item.State == QueueItemState.Skipped) Interlocked.Increment(ref skipped);
                             else if (success) Interlocked.Increment(ref ok);
                             else if (!ct.IsCancellationRequested) Interlocked.Increment(ref failed);
 
                             var doneNow = Interlocked.Increment(ref finished);
-                            Dispatcher.Invoke(() =>
+                            _ = Dispatcher.BeginInvoke(() =>
                             {
                                 OverallProgressBar.Value = (double)doneNow / total * 100.0;
                                 OverallProgressText.Text = $"{doneNow} / {total}";
@@ -1339,10 +1472,12 @@ public partial class MainWindow : Window
         finally
         {
             SetEncodingUiState(false);
+            _pauseCtrl = null;
             _cts?.Dispose();
             _cts = null;
             StatusBarText.Text = LocalizationManager.T("LocStatusReady");
             UpdateQueueStats();
+            FlushPersistQueueSync();
         }
     }
 
@@ -1350,7 +1485,9 @@ public partial class MainWindow : Window
     {
         if (!_isEncoding || _cts is null) return;
         BtnStop.IsEnabled = false;
+        BtnInstantPause.IsEnabled = false;
         StatusBarText.Text = LocalizationManager.T("LocMsgStopping");
+        _pauseCtrl?.ReleaseForCancel();
         _cts.Cancel();
     }
 
@@ -1373,12 +1510,13 @@ public partial class MainWindow : Window
         OverallProgressText.Text = "0 / 0";
         OverallStatusText.Text = LocalizationManager.T("LocOverallReady");
         UpdateQueueStats();
+        FlushPersistQueueSync();
     }
 
     private void MenuRemoveSelected_Click(object sender, RoutedEventArgs e)
     {
         var selected = QueueGrid.SelectedItems.Cast<QueueItem>()
-            .Where(q => q.State is not (QueueItemState.EncodingHw or QueueItemState.EncodingSw or QueueItemState.EncodingMac))
+            .Where(q => q.State is not (QueueItemState.EncodingHw or QueueItemState.EncodingSw or QueueItemState.EncodingMac or QueueItemState.Paused))
             .ToList();
         foreach (var item in selected)
             _queue.Remove(item);
@@ -1430,15 +1568,36 @@ public partial class MainWindow : Window
 
     private void AppendConsoleLine(string line)
     {
-        Dispatcher.BeginInvoke(() =>
+        lock (_consoleLock)
         {
             _consoleLines.Enqueue(line);
             while (_consoleLines.Count > MaxConsoleLines)
                 _consoleLines.Dequeue();
-            ConsoleOutputBox.Text = string.Join(Environment.NewLine, _consoleLines);
-            ConsoleOutputBox.ScrollToEnd();
-        });
+            _consoleDirty = true;
+        }
     }
+
+    private void FlushConsoleToUi(bool force)
+    {
+        if (!force && (!_consoleDirty || !ConsoleExpander.IsExpanded))
+            return;
+
+        string text;
+        lock (_consoleLock)
+        {
+            if (!_consoleDirty && !force)
+                return;
+            _consoleDirty = false;
+            text = string.Join(Environment.NewLine, _consoleLines);
+        }
+
+        ConsoleOutputBox.Text = text;
+        if (!ConsoleOutputBox.IsKeyboardFocusWithin)
+            ConsoleOutputBox.ScrollToEnd();
+    }
+
+    private void ConsoleExpander_Expanded(object sender, RoutedEventArgs e)
+        => FlushConsoleToUi(force: true);
 
     private void PresetBalanced720p_Click(object sender, RoutedEventArgs e)
     {
@@ -1597,8 +1756,10 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _consoleTimer.Stop();
+        _pauseCtrl?.ReleaseForCancel();
         _cts?.Cancel();
         SaveUiToConfig();
-        PersistQueueIfNeeded();
+        FlushPersistQueueSync();
     }
 }

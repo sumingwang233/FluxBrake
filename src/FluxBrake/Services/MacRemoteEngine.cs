@@ -182,7 +182,8 @@ public static partial class MacRemoteEngine
         AppConfig cfg,
         Action<string>? onRawLine,
         CancellationToken ct,
-        Func<QueueItem, (string FinalPath, bool ShouldSkip)>? reserveOutputPath = null)
+        Func<QueueItem, (string FinalPath, bool ShouldSkip)>? reserveOutputPath = null,
+        ProcessPauseController? pauseCtrl = null)
     {
         var mac = cfg.MacRemote;
         var (ready, reason) = ValidateConfig(mac);
@@ -272,6 +273,8 @@ public static partial class MacRemoteEngine
             try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
         });
 
+        pauseCtrl?.RegisterMacJob(tmpToken, mac, item);
+
         var lastError = string.Empty;
         var sawInfraError = false;
         var errLock = new object();
@@ -285,30 +288,31 @@ public static partial class MacRemoteEngine
 
             if (trimmed.Contains("[Cache] Staging input", StringComparison.OrdinalIgnoreCase))
             {
-                item.SpeedInfo = LocalizationManager.T("LocMacStageIn");
+                item.UpdateLiveProgress(item.ProgressPercent, LocalizationManager.T("LocMacStageIn"), force: true);
             }
             else if (trimmed.Contains("[Cache] Encoding on local SSD", StringComparison.OrdinalIgnoreCase))
             {
-                item.SpeedInfo = LocalizationManager.T("LocMacStageLocalEnc");
+                item.UpdateLiveProgress(item.ProgressPercent, LocalizationManager.T("LocMacStageLocalEnc"), force: true);
             }
             else if (trimmed.Contains("[Cache] Uploading output", StringComparison.OrdinalIgnoreCase))
             {
-                item.SpeedInfo = LocalizationManager.T("LocMacStageOut");
-                item.ProgressPercent = 99;
+                item.UpdateLiveProgress(99, LocalizationManager.T("LocMacStageOut"), force: true);
             }
             else if (mac.Tool == "HandBrakeCLI")
             {
                 var hm = HandBrakeProgressRegex().Match(trimmed);
                 if (hm.Success && double.TryParse(hm.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var pct))
                 {
-                    item.ProgressPercent = Math.Clamp(pct, 0, 100);
                     var fps = hm.Groups[2].Success ? $"{hm.Groups[2].Value} fps" : string.Empty;
                     var eta = hm.Groups[3].Success ? $"ETA {hm.Groups[3].Value}" : string.Empty;
-                    item.SpeedInfo = string.Join(" · ", new[] { fps, eta }.Where(s => s.Length > 0));
+                    var sp = string.Join(" · ", new[] { fps, eta }.Where(s => s.Length > 0));
+                    item.UpdateLiveProgress(pct, sp.Length > 0 ? sp : null);
                 }
             }
             else
             {
+                var hasPct = false;
+                var pct = item.ProgressPercent;
                 var tm = FfmpegTimeRegex().Match(trimmed);
                 if (tm.Success && item.DurationSeconds > 0)
                 {
@@ -316,14 +320,16 @@ public static partial class MacRemoteEngine
                     var m = int.Parse(tm.Groups[2].Value, CultureInfo.InvariantCulture);
                     var s = double.Parse(tm.Groups[3].Value, CultureInfo.InvariantCulture);
                     var cur = h * 3600 + m * 60 + s;
-                    item.ProgressPercent = Math.Clamp(cur / item.DurationSeconds * 100.0, 0, 100);
+                    pct = cur / item.DurationSeconds * 100.0;
+                    hasPct = true;
                 }
                 var fm = FfmpegFpsRegex().Match(trimmed);
                 var sm = FfmpegSpeedRegex().Match(trimmed);
                 var parts = new List<string>();
                 if (fm.Success) parts.Add($"{fm.Groups[1].Value} fps");
                 if (sm.Success) parts.Add(sm.Groups[1].Value);
-                if (parts.Count > 0) item.SpeedInfo = string.Join(" · ", parts);
+                if (hasPct || parts.Count > 0)
+                    item.UpdateLiveProgress(pct, parts.Count > 0 ? string.Join(" · ", parts) : null);
             }
 
             if (trimmed.Contains("permission denied", StringComparison.OrdinalIgnoreCase) ||
@@ -365,10 +371,17 @@ public static partial class MacRemoteEngine
             onRawLine?.Invoke($"[Mac] {trimmed}");
         }
 
-        await Task.WhenAll(
-            PumpLinesAsync(proc.StandardOutput, HandleLine),
-            PumpLinesAsync(proc.StandardError, HandleLine));
-        await proc.WaitForExitAsync(CancellationToken.None);
+        try
+        {
+            await Task.WhenAll(
+                PumpLinesAsync(proc.StandardOutput, HandleLine),
+                PumpLinesAsync(proc.StandardError, HandleLine));
+            await proc.WaitForExitAsync(CancellationToken.None);
+        }
+        finally
+        {
+            pauseCtrl?.UnregisterMacJob(tmpToken);
+        }
         sw.Stop();
 
         if (ct.IsCancellationRequested)
@@ -381,9 +394,8 @@ public static partial class MacRemoteEngine
 
         if (proc.ExitCode == 0)
         {
-            item.ProgressPercent = 100;
+            item.UpdateLiveProgress(100, LocalizationManager.T("LocMsgMacElapsed", sw.Elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture)), force: true);
             item.State = QueueItemState.Completed;
-            item.SpeedInfo = LocalizationManager.T("LocMsgMacElapsed", sw.Elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture));
             try
             {
                 if (File.Exists(finalWinPath))
@@ -434,7 +446,10 @@ public static partial class MacRemoteEngine
         var outExt = cfg.OutputExtension.StartsWith('.') ? cfg.OutputExtension : "." + cfg.OutputExtension;
 
         var sb = new StringBuilder();
-        sb.Append($"mkdir -p {ShellQuote(macOutDir)} && ");
+        var pidFile = $"/tmp/fluxbrake_pids/{token}.pid";
+        sb.Append($"mkdir -p {ShellQuote(macOutDir)} /tmp/fluxbrake_pids && ");
+        sb.Append($"PID_FILE={ShellQuote(pidFile)}; CACHE_DIR=''; ");
+        sb.Append("trap 'rm -f \"$PID_FILE\"; [ -n \"$CACHE_DIR\" ] && rm -rf \"$CACHE_DIR\"' EXIT INT TERM; ");
 
         if (mac.Tool == "HandBrakeCLI")
         {
@@ -462,13 +477,12 @@ public static partial class MacRemoteEngine
             sb.Append("FREE_KB=$(df -k /tmp 2>/dev/null | awk 'NR==2{print $4+0}'); ");
             sb.Append("NEED_KB=$(( SRC_KB * 2 + 524288 )); ");
             sb.Append($"if [ \"$SRC_KB\" -gt 0 ] && [ \"$FREE_KB\" -gt \"$NEED_KB\" ] && mkdir -p \"$CACHE_DIR\"; then ");
-            sb.Append("trap 'rm -rf \"$CACHE_DIR\"' EXIT INT TERM; ");
             sb.Append("echo '[Cache] Staging input to Mac local SSD...'; ");
             sb.Append($"if cp -f \"$SRC_SMB\" \"$CACHE_DIR/in{srcExt}\"; then ");
             sb.Append($"USE_CACHE=1; ENC_IN=\"$CACHE_DIR/in{srcExt}\"; ENC_OUT=\"$CACHE_DIR/out{outExt}\"; ");
             sb.Append("echo '[Cache] Encoding on local SSD...'; ");
-            sb.Append("else echo '[Cache Fallback] Copy to local SSD failed, encoding over SMB...'; rm -rf \"$CACHE_DIR\"; fi; ");
-            sb.Append("else echo '[Cache Fallback] Insufficient /tmp space, encoding directly over SMB...'; fi; ");
+            sb.Append("else echo '[Cache Fallback] Copy to local SSD failed, encoding over SMB...'; rm -rf \"$CACHE_DIR\"; CACHE_DIR=''; fi; ");
+            sb.Append("else echo '[Cache Fallback] Insufficient /tmp space, encoding directly over SMB...'; CACHE_DIR=''; fi; ");
         }
         else
         {
@@ -652,19 +666,22 @@ public static partial class MacRemoteEngine
             return WrapWithMacPriority(string.Join(' ', cmd), mac.ProcessPriority);
         }
 
+        static string WrapWithPid(string innerCmd)
+            => $"{{ {innerCmd} & ENC_PID=$!; echo \"$ENC_PID\" > \"$PID_FILE\"; wait \"$ENC_PID\"; }}";
+
         if (mac.Tool == "HandBrakeCLI")
         {
             if (mac.EnableHardwareDecode)
             {
                 sb.Append("{ ");
-                sb.Append(BuildHandBrakeInvocation(hwDecode: true));
+                sb.Append(WrapWithPid(BuildHandBrakeInvocation(hwDecode: true)));
                 sb.Append(" || { RC=$?; [ \"$RC\" -eq 130 ] || [ \"$RC\" -eq 143 ] && exit \"$RC\"; echo '[Mac Fallback] VideoToolbox HW decode unsupported, retrying with SW decode + VT encode...'; rm -f \"$ENC_OUT\"; ");
-                sb.Append(BuildHandBrakeInvocation(hwDecode: false));
+                sb.Append(WrapWithPid(BuildHandBrakeInvocation(hwDecode: false)));
                 sb.Append("; }; }");
             }
             else
             {
-                sb.Append(BuildHandBrakeInvocation(hwDecode: false));
+                sb.Append(WrapWithPid(BuildHandBrakeInvocation(hwDecode: false)));
             }
         }
         else
@@ -673,14 +690,14 @@ public static partial class MacRemoteEngine
             {
                 var useScaleVt = item.Rotation == 0;
                 sb.Append("{ ");
-                sb.Append(BuildFfmpegInvocation(hwDecode: true, zeroCopyScaleVt: useScaleVt));
+                sb.Append(WrapWithPid(BuildFfmpegInvocation(hwDecode: true, zeroCopyScaleVt: useScaleVt)));
                 sb.Append(" || { RC=$?; [ \"$RC\" -eq 130 ] || [ \"$RC\" -eq 143 ] && exit \"$RC\"; echo '[Mac Fallback] VideoToolbox HW decode/scale unsupported, retrying with SW decode + VT encode...'; rm -f \"$ENC_OUT\"; ");
-                sb.Append(BuildFfmpegInvocation(hwDecode: false, zeroCopyScaleVt: false));
+                sb.Append(WrapWithPid(BuildFfmpegInvocation(hwDecode: false, zeroCopyScaleVt: false)));
                 sb.Append("; }; }");
             }
             else
             {
-                sb.Append(BuildFfmpegInvocation(hwDecode: false, zeroCopyScaleVt: false));
+                sb.Append(WrapWithPid(BuildFfmpegInvocation(hwDecode: false, zeroCopyScaleVt: false)));
             }
         }
 
@@ -725,6 +742,10 @@ public static partial class MacRemoteEngine
         psi.ArgumentList.Add("-o");
         psi.ArgumentList.Add($"ConnectTimeout={connectTimeoutSec}");
         psi.ArgumentList.Add("-o");
+        psi.ArgumentList.Add("ServerAliveInterval=30");
+        psi.ArgumentList.Add("-o");
+        psi.ArgumentList.Add("ServerAliveCountMax=6");
+        psi.ArgumentList.Add("-o");
         psi.ArgumentList.Add("StrictHostKeyChecking=accept-new");
         psi.ArgumentList.Add("-p");
         psi.ArgumentList.Add(mac.Port.ToString(CultureInfo.InvariantCulture));
@@ -743,8 +764,19 @@ public static partial class MacRemoteEngine
         try
         {
             var token = string.IsNullOrWhiteSpace(jobToken) ? string.Empty : Regex.Replace(jobToken, @"[^a-zA-Z0-9_-]", "");
-            var rmCache = string.IsNullOrEmpty(token) ? string.Empty : $" && rm -rf {ShellQuote($"/tmp/fluxbrake_cache/{token}")}";
-            var psi = CreateSshProcessStartInfo(mac, $"rm -f {ShellQuote(macTmpPath)}{rmCache}", connectTimeoutSec: 5);
+            var tmpQ = ShellQuote(macTmpPath);
+            string killAndRm;
+            if (string.IsNullOrEmpty(token))
+            {
+                killAndRm = $"rm -f {tmpQ}";
+            }
+            else
+            {
+                var pfQ = ShellQuote($"/tmp/fluxbrake_pids/{token}.pid");
+                var cacheQ = ShellQuote($"/tmp/fluxbrake_cache/{token}");
+                killAndRm = $"PF={pfQ}; if [ -f \"$PF\" ]; then P=$(cat \"$PF\" 2>/dev/null); if [ -n \"$P\" ]; then US=0; sudo -n true 2>/dev/null && US=1; PIDS=$(ps -axo pid=,ppid= | awk -v r=\"$P\" '{{pp[$1]=$2}} END{{q[1]=r;h=1;t=1;while(h<=t){{x=q[h++];print x;for(i in pp)if(pp[i]==x)q[++t]=i}}}}'); for SG in CONT TERM; do printf '%s\\n' \"$PIDS\" | while read -r X; do [ -n \"$X\" ] || continue; if [ \"$US\" = 1 ]; then sudo -n kill -\"$SG\" \"$X\" 2>/dev/null; else kill -\"$SG\" \"$X\" 2>/dev/null; fi; done; done; sleep 0.3; printf '%s\\n' \"$PIDS\" | while read -r X; do [ -n \"$X\" ] || continue; if [ \"$US\" = 1 ]; then sudo -n kill -KILL \"$X\" 2>/dev/null; else kill -KILL \"$X\" 2>/dev/null; fi; done; fi; rm -f \"$PF\"; fi; rm -f {tmpQ}; rm -rf {cacheQ}";
+            }
+            var psi = CreateSshProcessStartInfo(mac, killAndRm, connectTimeoutSec: 5);
             using var proc = Process.Start(psi);
             if (proc is not null)
                 await proc.WaitForExitAsync();

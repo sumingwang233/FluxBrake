@@ -226,7 +226,8 @@ public static partial class TranscodeEngine
         AppConfig cfg,
         Action<string>? onRawLine,
         CancellationToken ct,
-        Func<QueueItem, (string FinalPath, bool ShouldSkip)>? reserveOutputPath = null)
+        Func<QueueItem, (string FinalPath, bool ShouldSkip)>? reserveOutputPath = null,
+        ProcessPauseController? pauseCtrl = null)
     {
         var nvencExe = FindNVEncC(cfg);
         if (nvencExe is null)
@@ -295,7 +296,7 @@ public static partial class TranscodeEngine
             onRawLine?.Invoke(line);
         }
 
-        var (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, startSw, false, false, CaptureTail, ct);
+        var (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, startSw, false, false, CaptureTail, ct, pauseCtrl);
 
         if (ct.IsCancellationRequested)
         {
@@ -310,7 +311,7 @@ public static partial class TranscodeEngine
             TryDeleteFile(tmpPath);
             CaptureTail(LocalizationManager.T("LocMsgSwFallback"));
             item.ProgressPercent = 0;
-            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, false, false, CaptureTail, ct);
+            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, false, false, CaptureTail, ct, pauseCtrl);
 
             if (ct.IsCancellationRequested)
             {
@@ -326,7 +327,7 @@ public static partial class TranscodeEngine
             TryDeleteFile(tmpPath);
             CaptureTail(LocalizationManager.T(usedCopyAudio ? "LocMsgAudioFallback" : "LocMsgTolerantFallback"));
             item.ProgressPercent = 0;
-            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, usedCopyAudio, true, CaptureTail, ct);
+            (exitCode, lastError) = await RunNVEncCAttemptAsync(nvencExe, item, cfg, tmpPath, true, usedCopyAudio, true, CaptureTail, ct, pauseCtrl);
 
             if (ct.IsCancellationRequested)
             {
@@ -378,7 +379,8 @@ public static partial class TranscodeEngine
         bool forceReencodeAudio,
         bool tolerantMode,
         Action<string>? onRawLine,
-        CancellationToken ct)
+        CancellationToken ct,
+        ProcessPauseController? pauseCtrl = null)
     {
         item.State = useSwDecode ? QueueItemState.EncodingSw : QueueItemState.EncodingHw;
         var args = BuildArguments(item, cfg, outputPath, useSwDecode, forceReencodeAudio, tolerantMode);
@@ -401,6 +403,7 @@ public static partial class TranscodeEngine
         proc.Start();
 
         try { proc.PriorityClass = ParsePriority(cfg.ProcessPriority); } catch { }
+        pauseCtrl?.RegisterLocalProcess(proc, item);
 
         using var reg = ct.Register(() =>
         {
@@ -416,17 +419,21 @@ public static partial class TranscodeEngine
                 return;
             var trimmed = line.Trim();
             var pm = PercentRegex().Match(trimmed);
-            if (pm.Success && double.TryParse(pm.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var pct))
-                item.ProgressPercent = Math.Clamp(pct, 0, 100);
+            var pct = item.ProgressPercent;
+            var hasPct = pm.Success && double.TryParse(pm.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
 
             var fm = FpsRegex().Match(trimmed);
-            var rm = RemainRegex().Match(trimmed);
+            string? speedText = null;
             if (fm.Success)
             {
-                item.SpeedInfo = rm.Success
+                var rm = RemainRegex().Match(trimmed);
+                speedText = rm.Success
                     ? LocalizationManager.T("LocMsgRemaining", fm.Groups[1].Value, rm.Groups[1].Value)
                     : $"{fm.Groups[1].Value} fps";
             }
+
+            if (hasPct || speedText is not null)
+                item.UpdateLiveProgress(pct, speedText);
 
             if (trimmed.Contains("error", StringComparison.OrdinalIgnoreCase) ||
                 trimmed.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
@@ -440,14 +447,21 @@ public static partial class TranscodeEngine
             onRawLine?.Invoke(trimmed);
         }
 
-        await Task.WhenAll(
-            PumpStreamLinesAsync(proc.StandardOutput, HandleLine),
-            PumpStreamLinesAsync(proc.StandardError, HandleLine));
-        await proc.WaitForExitAsync(CancellationToken.None);
+        try
+        {
+            await Task.WhenAll(
+                PumpStreamLinesAsync(proc.StandardOutput, HandleLine),
+                PumpStreamLinesAsync(proc.StandardError, HandleLine));
+            await proc.WaitForExitAsync(CancellationToken.None);
+        }
+        finally
+        {
+            pauseCtrl?.UnregisterLocalProcess(proc);
+        }
         sw.Stop();
 
         if (proc.ExitCode == 0 && !ct.IsCancellationRequested)
-            item.SpeedInfo = LocalizationManager.T("LocMsgLocalElapsed", sw.Elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture));
+            item.UpdateLiveProgress(100, LocalizationManager.T("LocMsgLocalElapsed", sw.Elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture)), force: true);
 
         return (proc.ExitCode, lastError);
     }
