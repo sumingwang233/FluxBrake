@@ -2,6 +2,12 @@
 #ifndef MyAppVersion
   #define MyAppVersion "1.0.0"
 #endif
+#ifndef BuildDir
+  #define BuildDir "..\build\win-x64"
+#endif
+#ifndef OutDir
+  #define OutDir "..\dist"
+#endif
 #define MyAppPublisher "sumingwang233"
 #define MyAppURL "https://github.com/sumingwang233/FluxBrake"
 #define MyAppExeName "FluxBrake.exe"
@@ -21,7 +27,7 @@ DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-OutputDir=..\dist
+OutputDir={#OutDir}
 OutputBaseFilename=FluxBrake-{#MyAppVersion}-win-x64-Setup
 SetupIconFile=..\assets\fluxbrake.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -40,7 +46,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\build\win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "portable.mode,config.json"
+Source: "{#BuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "portable.mode,config.json"
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
