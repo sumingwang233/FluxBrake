@@ -21,6 +21,7 @@ public sealed class MacRemoteConfig
     public int Quality { get; set; } = 60;                      // 0..100 (higher = better on Apple VideoToolbox)
     public string Preset { get; set; } = "quality";             // quality | speed
     public string ProcessPriority { get; set; } = "normal";     // background | low | normal | high
+    public int Concurrency { get; set; } = 1;                   // 1..3
     public string ExtraArgs { get; set; } = string.Empty;
 
     public void Normalize()
@@ -40,6 +41,7 @@ public sealed class MacRemoteConfig
         Quality = Math.Clamp(Quality, 0, 100);
         if (Preset is not ("quality" or "speed")) Preset = "quality";
         if (ProcessPriority is not ("background" or "low" or "normal" or "high")) ProcessPriority = "normal";
+        Concurrency = Math.Clamp(Concurrency, 1, 3);
     }
 }
 
@@ -52,6 +54,7 @@ public sealed class AppConfig
     public string FontRendering { get; set; } = "display";       // display | ideal
     public bool HasCompletedOnboarding { get; set; } = false;
     public string ExecutionMode { get; set; } = "local_nvenc";   // local_nvenc | remote_mac | dual_parallel
+    public int LocalConcurrency { get; set; } = 1;               // 1..4
 
     // External engine overrides (empty = auto-discover)
     public string NvencPath { get; set; } = string.Empty;
@@ -221,6 +224,7 @@ public sealed class AppConfig
         if (AudioMixdown is not ("stereo" or "source"))
             AudioMixdown = "stereo";
         BackgroundOpacity = Math.Clamp(BackgroundOpacity, 35, 100);
+        LocalConcurrency = Math.Clamp(LocalConcurrency, 1, 4);
         if (ProcessPriority is not ("Idle" or "BelowNormal" or "Normal" or "AboveNormal" or "High"))
             ProcessPriority = "Idle";
 

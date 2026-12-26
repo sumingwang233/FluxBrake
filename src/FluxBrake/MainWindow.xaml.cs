@@ -140,7 +140,8 @@ public partial class MainWindow : Window
         var banner = string.IsNullOrWhiteSpace(_lastGpuBanner)
             ? LocalizationManager.T("LocBadgeDetecting")
             : _lastGpuBanner;
-        var fullText = $"{banner} · {_config.ProcessPriority}";
+        var concSuffix = _config.LocalConcurrency > 1 ? $" · ×{_config.LocalConcurrency}" : string.Empty;
+        var fullText = $"{banner} · {_config.ProcessPriority}{concSuffix}";
         GpuBadgeText.Text = fullText;
         BtnEngineBadge.ToolTip = LocalizationManager.T("LocTipEngineBadge", fullText);
     }
@@ -271,6 +272,7 @@ public partial class MainWindow : Window
             _excludedExts.Add(ext);
         TxtIncludedExt.Text = string.Join(", ", _config.IncludedVideoExtensions);
         CmbPriority.SelectedValue = _config.ProcessPriority;
+        CmbLocalConcurrency.SelectedValue = _config.LocalConcurrency.ToString();
         ChkTempWrite.IsChecked = _config.WriteTempThenRename;
 
         var mac = _config.MacRemote;
@@ -289,6 +291,7 @@ public partial class MainWindow : Window
         SldMacQuality.Value = mac.Quality;
         LblMacQuality.Text = mac.Quality.ToString();
         CmbMacPriority.SelectedValue = mac.ProcessPriority;
+        CmbMacConcurrency.SelectedValue = mac.Concurrency.ToString();
         TxtMacExtraArgs.Text = mac.ExtraArgs;
     }
 
@@ -338,6 +341,7 @@ public partial class MainWindow : Window
             .Distinct()
             .ToList();
         if (CmbPriority.SelectedValue is string pri) _config.ProcessPriority = pri;
+        if (CmbLocalConcurrency.SelectedValue is string lConcStr && int.TryParse(lConcStr, out var lConc)) _config.LocalConcurrency = Math.Clamp(lConc, 1, 4);
         _config.WriteTempThenRename = ChkTempWrite.IsChecked == true;
 
         var mac = _config.MacRemote;
@@ -355,6 +359,7 @@ public partial class MainWindow : Window
         if (CmbMacPreset.SelectedValue is string mPre) mac.Preset = mPre;
         mac.Quality = (int)Math.Round(SldMacQuality.Value);
         if (CmbMacPriority.SelectedValue is string mPri) mac.ProcessPriority = mPri;
+        if (CmbMacConcurrency.SelectedValue is string mConcStr && int.TryParse(mConcStr, out var mConc)) mac.Concurrency = Math.Clamp(mConc, 1, 3);
         mac.ExtraArgs = TxtMacExtraArgs.Text.Trim();
 
         try { _config.Save(); } catch { }
@@ -925,6 +930,24 @@ public partial class MainWindow : Window
                 return PathNamingService.BuildOutputPath(it, _config, reservedOutputs);
         }
 
+        var localWorkers = Math.Clamp(_config.LocalConcurrency, 1, 4);
+        var macWorkers = Math.Clamp(_config.MacRemote.Concurrency, 1, 3);
+        var macHintLogged = 0;
+
+        bool IsPauseAfterChecked() => Dispatcher.Invoke(() => BtnPauseAfter.IsChecked == true);
+
+        void MaybeLogMacBinaryHint(string errText)
+        {
+            if (errText.Contains("HandBrakeCLI", StringComparison.OrdinalIgnoreCase) &&
+                (errText.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
+                 errText.Contains("No such file", StringComparison.OrdinalIgnoreCase) ||
+                 errText.Contains("未找到", StringComparison.Ordinal)))
+            {
+                if (Interlocked.Exchange(ref macHintLogged, 1) == 0)
+                    AppendConsoleLine(LocalizationManager.T("LocMsgMacBinaryHint"));
+            }
+        }
+
         try
         {
             if (mode == "dual_parallel")
@@ -932,19 +955,26 @@ public partial class MainWindow : Window
                 var (macReady, macReason) = MacRemoteEngine.ValidateConfig(_config.MacRemote);
                 var sharedQueue = new ConcurrentQueue<QueueItem>(targets);
                 var localOnlyQueue = new ConcurrentQueue<QueueItem>();
-                var macWorkerDone = !macReady ? 1 : 0;
+                var macTaskCount = macReady ? Math.Min(macWorkers, total) : 0;
+                var localTaskCount = Math.Min(localWorkers, total);
+                var activeMacWorkers = macTaskCount;
+                var macWorkerDone = macTaskCount == 0 ? 1 : 0;
                 var macInfraErrors = 0;
                 var macTripped = false;
 
                 if (!macReady)
                 {
                     AppendConsoleLine(LocalizationManager.T("LocMsgDualFallbackNotice", macReason));
-                    OverallStatusText.Text = LocalizationManager.T("LocMsgDualRunningLocalOnly", total);
+                    OverallStatusText.Text = localTaskCount > 1
+                        ? LocalizationManager.T("LocMsgLocalRunningMulti", localTaskCount, total)
+                        : LocalizationManager.T("LocMsgDualRunningLocalOnly", total);
                     StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", LocalizationManager.T("LocMsgNodeLocal", _config.ProcessPriority));
                 }
                 else
                 {
-                    OverallStatusText.Text = LocalizationManager.T("LocMsgDualRunning", total);
+                    OverallStatusText.Text = (localTaskCount > 1 || macTaskCount > 1)
+                        ? LocalizationManager.T("LocMsgDualRunningMulti", total, localTaskCount, macTaskCount)
+                        : LocalizationManager.T("LocMsgDualRunning", total);
                     StatusBarText.Text = LocalizationManager.T("LocMsgDualStatusBar");
                 }
 
@@ -979,7 +1009,7 @@ public partial class MainWindow : Window
                             UpdateQueueStats();
                         });
 
-                        if (BtnPauseAfter.IsChecked == true)
+                        if (IsPauseAfterChecked())
                             break;
                     }
                 }
@@ -988,7 +1018,7 @@ public partial class MainWindow : Window
                 {
                     try
                     {
-                        while (!ct.IsCancellationRequested && !macTripped && sharedQueue.TryDequeue(out var item))
+                        while (!ct.IsCancellationRequested && !Volatile.Read(ref macTripped) && sharedQueue.TryDequeue(out var item))
                         {
                             if (!MacRemoteEngine.CanHandleSource(item, _config))
                             {
@@ -1000,6 +1030,7 @@ public partial class MainWindow : Window
                             if (outcome == MacTranscodeOutcome.InfraFailed && !ct.IsCancellationRequested)
                             {
                                 var errText = item.ErrorMessage;
+                                MaybeLogMacBinaryHint(errText);
                                 item.State = QueueItemState.Waiting;
                                 item.ProgressPercent = 0;
                                 item.ErrorMessage = string.Empty;
@@ -1010,7 +1041,7 @@ public partial class MainWindow : Window
                                 var errs = Interlocked.Increment(ref macInfraErrors);
                                 if (errs >= 2)
                                 {
-                                    macTripped = true;
+                                    Volatile.Write(ref macTripped, true);
                                     AppendConsoleLine(LocalizationManager.T("LocMsgMacCircuitBreak", errText));
                                     break;
                                 }
@@ -1022,7 +1053,11 @@ public partial class MainWindow : Window
 
                             if (outcome == MacTranscodeOutcome.Skipped) Interlocked.Increment(ref skipped);
                             else if (outcome == MacTranscodeOutcome.Success) Interlocked.Increment(ref ok);
-                            else if (!ct.IsCancellationRequested) Interlocked.Increment(ref failed);
+                            else if (!ct.IsCancellationRequested)
+                            {
+                                MaybeLogMacBinaryHint(item.ErrorMessage);
+                                Interlocked.Increment(ref failed);
+                            }
 
                             var doneNow = Interlocked.Increment(ref finished);
                             Dispatcher.Invoke(() =>
@@ -1032,50 +1067,52 @@ public partial class MainWindow : Window
                                 UpdateQueueStats();
                             });
 
-                            if (BtnPauseAfter.IsChecked == true)
+                            if (IsPauseAfterChecked())
                                 break;
                         }
                     }
                     finally
                     {
-                        Volatile.Write(ref macWorkerDone, 1);
+                        if (Interlocked.Decrement(ref activeMacWorkers) <= 0)
+                            Volatile.Write(ref macWorkerDone, 1);
                     }
                 }
 
-                if (macReady)
-                    await Task.WhenAll(RunLocalWorkerAsync(), RunMacWorkerAsync());
-                else
-                    await RunLocalWorkerAsync();
+                var workerTasks = new List<Task>();
+                for (var w = 0; w < localTaskCount; w++)
+                    workerTasks.Add(RunLocalWorkerAsync());
+                for (var w = 0; w < macTaskCount; w++)
+                    workerTasks.Add(RunMacWorkerAsync());
+                await Task.WhenAll(workerTasks);
 
                 OverallStatusText.Text = ct.IsCancellationRequested
                     ? LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed)
-                    : (BtnPauseAfter.IsChecked == true
+                    : (IsPauseAfterChecked()
                         ? LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed)
                         : LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed));
             }
-            else
+            else if (mode == "remote_mac")
             {
-                var useMac = mode == "remote_mac";
                 var consecutiveInfra = 0;
                 var stoppedByInfra = false;
+                var macTaskCount = Math.Min(macWorkers, total);
+                var nodeLabel = LocalizationManager.T("LocMsgNodeMac");
 
-                for (var i = 0; i < total; i++)
+                if (macTaskCount == 1)
                 {
-                    if (ct.IsCancellationRequested) break;
-                    var item = targets[i];
-                    var nodeLabel = useMac
-                        ? LocalizationManager.T("LocMsgNodeMac")
-                        : LocalizationManager.T("LocMsgNodeLocal", _config.ProcessPriority);
-                    OverallStatusText.Text = $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}";
-                    StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
-
-                    if (useMac)
+                    for (var i = 0; i < total; i++)
                     {
+                        if (ct.IsCancellationRequested) break;
+                        var item = targets[i];
+                        OverallStatusText.Text = $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}";
+                        StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
+
                         var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
                         if (outcome == MacTranscodeOutcome.Skipped) { skipped++; consecutiveInfra = 0; }
                         else if (outcome == MacTranscodeOutcome.Success) { ok++; consecutiveInfra = 0; }
                         else if (!ct.IsCancellationRequested)
                         {
+                            MaybeLogMacBinaryHint(item.ErrorMessage);
                             failed++;
                             if (outcome == MacTranscodeOutcome.InfraFailed)
                             {
@@ -1094,31 +1131,137 @@ public partial class MainWindow : Window
                                 consecutiveInfra = 0;
                             }
                         }
+
+                        OverallProgressBar.Value = (double)(i + 1) / total * 100.0;
+                        OverallProgressText.Text = $"{i + 1} / {total}";
+                        UpdateQueueStats();
+
+                        if (IsPauseAfterChecked() && i + 1 < total)
+                        {
+                            OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
+                            break;
+                        }
                     }
-                    else
+                }
+                else
+                {
+                    var workQueue = new ConcurrentQueue<QueueItem>(targets);
+                    OverallStatusText.Text = LocalizationManager.T("LocMsgMacRunningMulti", macTaskCount, total);
+                    StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
+
+                    async Task RunMacPoolWorkerAsync()
                     {
-                        var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
-                        if (item.State == QueueItemState.Skipped) skipped++;
-                        else if (success) ok++;
-                        else if (!ct.IsCancellationRequested) failed++;
+                        while (!ct.IsCancellationRequested && !Volatile.Read(ref stoppedByInfra) && workQueue.TryDequeue(out var item))
+                        {
+                            var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
+                            if (outcome == MacTranscodeOutcome.Skipped) { Interlocked.Increment(ref skipped); Interlocked.Exchange(ref consecutiveInfra, 0); }
+                            else if (outcome == MacTranscodeOutcome.Success) { Interlocked.Increment(ref ok); Interlocked.Exchange(ref consecutiveInfra, 0); }
+                            else if (!ct.IsCancellationRequested)
+                            {
+                                MaybeLogMacBinaryHint(item.ErrorMessage);
+                                Interlocked.Increment(ref failed);
+                                if (outcome == MacTranscodeOutcome.InfraFailed)
+                                {
+                                    if (Interlocked.Increment(ref consecutiveInfra) >= 3)
+                                        Volatile.Write(ref stoppedByInfra, true);
+                                }
+                                else
+                                {
+                                    Interlocked.Exchange(ref consecutiveInfra, 0);
+                                }
+                            }
+
+                            var doneNow = Interlocked.Increment(ref finished);
+                            Dispatcher.Invoke(() =>
+                            {
+                                OverallProgressBar.Value = (double)doneNow / total * 100.0;
+                                OverallProgressText.Text = $"{doneNow} / {total}";
+                                UpdateQueueStats();
+                            });
+
+                            if (IsPauseAfterChecked())
+                                break;
+                        }
                     }
 
-                    OverallProgressBar.Value = (double)(i + 1) / total * 100.0;
-                    OverallProgressText.Text = $"{i + 1} / {total}";
-                    UpdateQueueStats();
-
-                    if (BtnPauseAfter.IsChecked == true && i + 1 < total)
-                    {
-                        OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
-                        break;
-                    }
+                    await Task.WhenAll(Enumerable.Range(0, macTaskCount).Select(_ => RunMacPoolWorkerAsync()));
                 }
 
                 if (stoppedByInfra)
                     OverallStatusText.Text = LocalizationManager.T("LocMsgMacStoppedInfra", ok, skipped, failed);
                 else if (ct.IsCancellationRequested)
                     OverallStatusText.Text = LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed);
-                else if (BtnPauseAfter.IsChecked != true)
+                else if (IsPauseAfterChecked())
+                    OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
+                else
+                    OverallStatusText.Text = LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed);
+            }
+            else
+            {
+                var localTaskCount = Math.Min(localWorkers, total);
+                var nodeLabel = LocalizationManager.T("LocMsgNodeLocal", _config.ProcessPriority);
+
+                if (localTaskCount == 1)
+                {
+                    for (var i = 0; i < total; i++)
+                    {
+                        if (ct.IsCancellationRequested) break;
+                        var item = targets[i];
+                        OverallStatusText.Text = $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}";
+                        StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
+
+                        var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
+                        if (item.State == QueueItemState.Skipped) skipped++;
+                        else if (success) ok++;
+                        else if (!ct.IsCancellationRequested) failed++;
+
+                        OverallProgressBar.Value = (double)(i + 1) / total * 100.0;
+                        OverallProgressText.Text = $"{i + 1} / {total}";
+                        UpdateQueueStats();
+
+                        if (IsPauseAfterChecked() && i + 1 < total)
+                        {
+                            OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    var workQueue = new ConcurrentQueue<QueueItem>(targets);
+                    OverallStatusText.Text = LocalizationManager.T("LocMsgLocalRunningMulti", localTaskCount, total);
+                    StatusBarText.Text = LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel);
+
+                    async Task RunLocalPoolWorkerAsync()
+                    {
+                        while (!ct.IsCancellationRequested && workQueue.TryDequeue(out var item))
+                        {
+                            var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput);
+                            if (item.State == QueueItemState.Skipped) Interlocked.Increment(ref skipped);
+                            else if (success) Interlocked.Increment(ref ok);
+                            else if (!ct.IsCancellationRequested) Interlocked.Increment(ref failed);
+
+                            var doneNow = Interlocked.Increment(ref finished);
+                            Dispatcher.Invoke(() =>
+                            {
+                                OverallProgressBar.Value = (double)doneNow / total * 100.0;
+                                OverallProgressText.Text = $"{doneNow} / {total}";
+                                UpdateQueueStats();
+                            });
+
+                            if (IsPauseAfterChecked())
+                                break;
+                        }
+                    }
+
+                    await Task.WhenAll(Enumerable.Range(0, localTaskCount).Select(_ => RunLocalPoolWorkerAsync()));
+                }
+
+                if (ct.IsCancellationRequested)
+                    OverallStatusText.Text = LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed);
+                else if (IsPauseAfterChecked())
+                    OverallStatusText.Text = LocalizationManager.T("LocMsgPausedSummary", ok, skipped, failed);
+                else
                     OverallStatusText.Text = LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed);
             }
         }

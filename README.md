@@ -25,6 +25,7 @@
 - **液态玻璃界面与流畅动效（v1.0.1）**：Windows 11 亚克力毛玻璃透底与柔和环境光晕、微动效反馈（深浅双色自适应，支持在 **设置 → 常规与外观** 自定义背景不透明度 `35%–100%`，默认 `82%`，且不对文字父容器施加模糊以保持 ClearType 锐利）。
 - **精简队列与统一设置中心**：单行清爽顶栏配备节点切换、圆形太阳/月亮深浅主题按钮与圆形齿轮设置按钮；右下角实时显示 NVEncC 与 GPU 状态，常规、新手指南、预设、命名、扫描性能与远程 Mac 全部收进左侧导航式 **设置** 面板。
 - **新手引导与双机容错（v1.0.1）**：内置 **实时环境自检清单** 与 **「新手指南」** 分栏，缺少 `NVEncC64.exe` 或双机/远程 Mac 未填写共享目录映射时会在队列顶部直接提示跳转；双机并行时 Mac 不可用或路径不匹配会自动触发熔断并将任务放回本机队列继续，杜绝瞬间炸队。
+- **无缝覆盖升级（v1.0.2）**：安装器自动检测已安装的旧版本（含跨用户/系统权限安装与便携目录），沿用原路径、平滑关闭运行中进程并清理临时残留，完整保留用户配置与 `bin\` 目录；新增 **本机 1–4 路 / 远程 Mac 1–3 路并发转码** 选项（线程安全队列与占位锁）；并修复浅色模式下下拉框选中高亮文字对比度问题。
 - **多语言与清晰字体（v1.0.1）**：安装器自动识别系统默认语言（含简体中文、英文、日、韩、德、法、西、俄）；应用内支持 **跟随系统 / 简体中文 / English** 实时切换无需重启，默认开启 **Display + ClearType** 锐利渲染并开放系统字体自定义选择。
 - **全显卡直通与五档优先级**：默认调用 `NVEncC64.exe` 执行 `--avhw` 硬解、显存缩放与 H.265/H.264 硬编；支持 Windows 五档优先级（`Idle` / `BelowNormal` / `Normal` / `AboveNormal` / `High`）及 Mac 四档优先级（`background` / `low` / `normal` / `high`）。
 - **兼容回退与安全音频**：遇到硬解不兼容源自动回退软解硬编；`ffprobe` 缺失或探测失败时安全保留音轨重编，不静默丢声；先写入唯一 `.fluxtmp` 临时文件，成功后原子改名。
@@ -45,12 +46,12 @@ flowchart LR
 
 ## 安装与使用
 
-前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（`v1.0.1`）：
+前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（`v1.0.2`）：
 
 | 发行包 | 适用场景 | 配置存储位置 |
 | :--- | :--- | :--- |
-| `FluxBrake-1.0.1-win-x64-Setup.exe` | 标准 Windows 安装（自动识别系统语言，含开始菜单与可选桌面快捷方式） | `%APPDATA%\FluxBrake\config.json` |
-| `FluxBrake-1.0.1-win-x64-Portable.zip` | 解压即用便携版（含 `portable.mode` 标记） | 程序同级目录 `config.json` |
+| `FluxBrake-1.0.2-win-x64-Setup.exe` | 标准 Windows 安装（自动识别系统语言，含开始菜单与可选桌面快捷方式） | `%APPDATA%\FluxBrake\config.json` |
+| `FluxBrake-1.0.2-win-x64-Portable.zip` | 解压即用便携版（含 `portable.mode` 标记） | 程序同级目录 `config.json` |
 
 两个发行包均为 **自包含（Self-Contained）** 构建，目标电脑无需额外安装 .NET 运行时。
 

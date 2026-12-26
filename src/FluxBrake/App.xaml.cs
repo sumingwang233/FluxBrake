@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -101,6 +102,14 @@ public partial class App : Application
         var opDef = new AppConfig(); opDef.Normalize();
         var opLow = new AppConfig { BackgroundOpacity = 10 }; opLow.Normalize();
         var opHigh = new AppConfig { BackgroundOpacity = 150 }; opHigh.Normalize();
+        var cLow = new AppConfig { LocalConcurrency = 0 }; cLow.MacRemote.Concurrency = 0; cLow.Normalize();
+        var cHigh = new AppConfig { LocalConcurrency = 9 }; cHigh.MacRemote.Concurrency = 9; cHigh.Normalize();
+        if (opDef.LocalConcurrency != 1 || cLow.LocalConcurrency != 1 || cHigh.LocalConcurrency != 4 ||
+            opDef.MacRemote.Concurrency != 1 || cLow.MacRemote.Concurrency != 1 || cHigh.MacRemote.Concurrency != 3)
+        {
+            Console.WriteLine($"[FAIL] Concurrency clamp: local={cLow.LocalConcurrency}/{cHigh.LocalConcurrency} mac={cLow.MacRemote.Concurrency}/{cHigh.MacRemote.Concurrency}");
+            return 1;
+        }
         if (opDef.BackgroundOpacity != 82 || opLow.BackgroundOpacity != 35 || opHigh.BackgroundOpacity != 100)
         {
             Console.WriteLine($"[FAIL] BackgroundOpacity clamp: def={opDef.BackgroundOpacity} low={opLow.BackgroundOpacity} high={opHigh.BackgroundOpacity}");
@@ -264,7 +273,8 @@ public partial class App : Application
 
         var cfg = AppConfig.Load(configOverride);
         LocalizationManager.ApplyLanguage(cfg.Language);
-        Console.WriteLine($"[INFO] Lang={LocalizationManager.CurrentLanguage} OutputRootBase={PathNamingService.GetOutputRootBase(cfg)} Priority={cfg.ProcessPriority} Recursive={cfg.RecursiveScan} Portable={AppConfig.IsPortableMode}");
+        var workers = Math.Clamp(cfg.LocalConcurrency, 1, 4);
+        Console.WriteLine($"[INFO] Lang={LocalizationManager.CurrentLanguage} OutputRootBase={PathNamingService.GetOutputRootBase(cfg)} Priority={cfg.ProcessPriority} Concurrency={workers} Recursive={cfg.RecursiveScan} Portable={AppConfig.IsPortableMode}");
 
         var items = PathNamingService.ScanInputs(inputPaths, cfg, out var skippedInOutRoot);
         Console.WriteLine($"[INFO] Scanned={items.Count} SkippedInOutputRoot={skippedInOutRoot}");
@@ -276,33 +286,52 @@ public partial class App : Application
         var skipped = 0;
         var failed = 0;
 
-        for (var i = 0; i < items.Count; i++)
+        var workQueue = new ConcurrentQueue<(int Index, QueueItem Item)>(items.Select((it, idx) => (idx + 1, it)));
+        var reserveLock = new object();
+        var reservedOutputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var consoleLock = new object();
+
+        (string FinalPath, bool ShouldSkip) ReserveOutput(QueueItem it)
         {
-            var item = items[i];
-            await MediaProbeService.ProbeAsync(item, cfg);
-            var success = await TranscodeEngine.TranscodeItemAsync(
-                item,
-                cfg,
-                line =>
-                {
-                    if (line.Contains("avhw", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains("avsw", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains("encoded", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains("Fallback", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains("回退", StringComparison.Ordinal) ||
-                        line.Contains("error", StringComparison.OrdinalIgnoreCase))
-                    {
-                        Console.WriteLine($"  {line}");
-                    }
-                },
-                CancellationToken.None);
-
-            Console.WriteLine($"[{i + 1}/{items.Count}] State={item.State} Status={item.Status} Info={item.MediaInfoSummary} Size={item.SizeSummary} Out={item.OutputPath} Err={item.ErrorMessage}");
-
-            if (item.State == QueueItemState.Skipped) skipped++;
-            else if (success) ok++;
-            else failed++;
+            lock (reserveLock)
+                return PathNamingService.BuildOutputPath(it, cfg, reservedOutputs);
         }
+
+        async Task RunWorkerAsync()
+        {
+            while (workQueue.TryDequeue(out var entry))
+            {
+                var item = entry.Item;
+                await MediaProbeService.ProbeAsync(item, cfg);
+                var success = await TranscodeEngine.TranscodeItemAsync(
+                    item,
+                    cfg,
+                    line =>
+                    {
+                        if (line.Contains("avhw", StringComparison.OrdinalIgnoreCase) ||
+                            line.Contains("avsw", StringComparison.OrdinalIgnoreCase) ||
+                            line.Contains("encoded", StringComparison.OrdinalIgnoreCase) ||
+                            line.Contains("Fallback", StringComparison.OrdinalIgnoreCase) ||
+                            line.Contains("回退", StringComparison.Ordinal) ||
+                            line.Contains("error", StringComparison.OrdinalIgnoreCase))
+                        {
+                            lock (consoleLock)
+                                Console.WriteLine($"  [{entry.Index}] {line}");
+                        }
+                    },
+                    CancellationToken.None,
+                    ReserveOutput);
+
+                lock (consoleLock)
+                    Console.WriteLine($"[{entry.Index}/{items.Count}] State={item.State} Status={item.Status} Info={item.MediaInfoSummary} Size={item.SizeSummary} Out={item.OutputPath} Err={item.ErrorMessage}");
+
+                if (item.State == QueueItemState.Skipped) Interlocked.Increment(ref skipped);
+                else if (success) Interlocked.Increment(ref ok);
+                else Interlocked.Increment(ref failed);
+            }
+        }
+
+        await Task.WhenAll(Enumerable.Range(0, Math.Min(workers, items.Count)).Select(_ => RunWorkerAsync()));
 
         Console.WriteLine($"[SUMMARY] OK={ok} Skipped={skipped} Failed={failed}");
         return failed == 0 ? 0 : 1;

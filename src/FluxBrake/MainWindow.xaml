@@ -803,6 +803,15 @@
                                             <ComboBoxItem Content="{DynamicResource LocPriHigh}" Tag="High"/>
                                         </ComboBox>
                                     </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10" VerticalAlignment="Center">
+                                        <TextBlock Text="{DynamicResource LocLblLocalConcurrency}" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <ComboBox x:Name="CmbLocalConcurrency" SelectedValuePath="Tag" Width="340" SelectionChanged="ConfigControl_Changed">
+                                            <ComboBoxItem Content="{DynamicResource LocConc1}" Tag="1"/>
+                                            <ComboBoxItem Content="{DynamicResource LocConc2}" Tag="2"/>
+                                            <ComboBoxItem Content="{DynamicResource LocConc3}" Tag="3"/>
+                                            <ComboBoxItem Content="{DynamicResource LocConc4}" Tag="4"/>
+                                        </ComboBox>
+                                    </StackPanel>
                                     <CheckBox x:Name="ChkTempWrite" Content="{DynamicResource LocChkTempWrite}" Click="ConfigControl_Changed"/>
                                 </StackPanel>
                             </Border>
@@ -910,6 +919,7 @@
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
 
                                         <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource LocLblMacTool}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -951,6 +961,13 @@
                                             <ComboBoxItem Content="{DynamicResource LocMacPriLow}" Tag="low"/>
                                             <ComboBoxItem Content="{DynamicResource LocMacPriNormal}" Tag="normal"/>
                                             <ComboBoxItem Content="{DynamicResource LocMacPriHigh}" Tag="high"/>
+                                        </ComboBox>
+
+                                        <TextBlock Grid.Row="4" Grid.Column="0" Text="{DynamicResource LocLblMacConcurrency}" VerticalAlignment="Center" Margin="0,6" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <ComboBox Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="4" x:Name="CmbMacConcurrency" SelectedValuePath="Tag" SelectionChanged="ConfigControl_Changed" Margin="0,6">
+                                            <ComboBoxItem Content="{DynamicResource LocMacConc1}" Tag="1"/>
+                                            <ComboBoxItem Content="{DynamicResource LocMacConc2}" Tag="2"/>
+                                            <ComboBoxItem Content="{DynamicResource LocMacConc3}" Tag="3"/>
                                         </ComboBox>
                                     </Grid>
                                     <TextBlock Text="{DynamicResource LocNoteMacScale}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,0"/>

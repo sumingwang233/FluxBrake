@@ -23,7 +23,7 @@ public static class EngineDownloaderService
             progress?.Report((0, LocalizationManager.T("LocMsgDlChecking")));
             using var handler = new HttpClientHandler { UseProxy = true };
             using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("FluxBrake/1.0.1");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("FluxBrake/1.0.2");
 
             var json = await http.GetStringAsync(LatestReleaseApi, ct);
             using var doc = JsonDocument.Parse(json);
