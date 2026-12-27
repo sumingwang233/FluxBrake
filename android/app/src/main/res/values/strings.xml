@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FluxBrake</string>
+    <string name="btn_start">Start</string>
+    <string name="btn_pause">Pause</string>
+    <string name="btn_resume">Resume</string>
+    <string name="btn_stop">Stop</string>
+    <string name="btn_retry">Retry Failed</string>
+    <string name="btn_clear">Clear Done</string>
+    <string name="btn_logs">Live Logs</string>
+    <string name="btn_servers">Servers</string>
+    <string name="btn_add_server">Add Server</string>
+    <string name="lbl_connecting">Connecting...</string>
+    <string name="lbl_disconnected">Disconnected</string>
+    <string name="lbl_queue">Task Queue</string>
+    <string name="lbl_no_tasks">No tasks in queue</string>
+</resources>

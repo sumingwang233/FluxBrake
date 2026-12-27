@@ -22,6 +22,11 @@
 
 ## Features
 
+- **Total Size Summary, Disk Space Guard, Multi-Node Cluster, fnOS FPK, macOS DMG & Android APK (v1.0.6)**:
+  - **Total Size Summary**: Displays combined before/after size and percentage savings beside the overall progress bar once a batch finishes.
+  - **Target Disk Free-Space Guard**: Configurable minimum free space threshold (default `2 GB`) under **Settings → Output** with live free-space readout, pre-start validation, and a 3-second active watchdog that stops safely and alerts via the system tray.
+  - **Custom Multi-Node Cluster**: Manage multiple `macOS SSH`, `Linux / NAS SSH`, and `FluxBrake API / fnOS FPK` nodes under **Settings → Remote Nodes** with size-aware dispatch and per-node circuit breakers.
+  - **Multi-Platform Native Packages**: Ships **fnOS `.fpk`** (unified gateway Web UI + VAAPI/`libx265` fallback + Worker API `:19821`), **macOS Apple Silicon `.dmg`** (SwiftUI + VideoToolbox + Monitor API), and **Android `.apk`** (multi-host live queue monitoring, logs, and remote start/pause/resume/stop controls).
 - **System Tray Background Mode, Real-Time Sorting, Size-Aware Dual Dispatch & FFmpeg NAL Rescue (v1.0.5)**: Adds a native **Windows System Tray icon** (left/double-click to restore, right-click Show / Pause-Resume / Exit) with a first-close dialog letting you choose **Run in Background** or **Exit** and save your default preference under **Settings → General**. Adds a HandBrake-style **When queue finishes** action selector under **Settings → General** (Do nothing / Send notification / Shut down / Sleep / Hibernate / Lock screen / Quit FluxBrake, with a 30-second cancelable countdown before power or quit actions). Fixes the bug where bottom status text stayed stuck on "Paused" after resuming, and removes the redundant **Pause After Current** button. Simplifies the queue (drops Source Spec and Output Path columns, removes error pills from the Speed / Time column), highlights failed filenames in red with hover error tooltips, and keeps items live-sorted (**Failed → Active → Remaining by insertion order**). Simplifies the console label to **Live Output**, reorganizes Settings to **Setup Guide (default) / General / Presets / Output (now including Performance & Safety) / Scan / Remote Mac**, and strips redundant parenthetical hints from Settings labels. Adds an optional **Automatically delete source file after success** toggle under **Settings → Output** (default off; safely deletes only when encoding succeeds and the output file exists, is non-empty, and differs from the source path, for both Local and Remote Mac). Adds **size-aware Dual Parallel scheduling** (largest files go to Local NVIDIA first; smallest files go to Remote Mac cache for faster SMB staging). When all three local `NVEncC64` passes fail on severe corrupt packets (`Error splitting the input into NAL units.`), FluxBrake automatically runs a GPU rescue pass via local `ffmpeg` (`-fflags +discardcorrupt+genpts -err_detect ignore_err -max_error_rate 1.0` + `hevc_nvenc`/`h264_nvenc`), and adds `-max_error_rate 1.0` to Mac `ffmpeg` SW fallback.
 - **Liquid Glass UI & smooth motion (v1.0.1)**: Windows 11 Acrylic translucent glass backdrop with a customizable opacity slider (`35%–100%`, default `82%` under **Settings → General**), frosted panels, subtle radial ambient glows, and tactile hover/press micro-interactions (keeps ClearType typography razor sharp).
 - **Clean queue workspace & unified Settings center**: Single-row header with node switcher, circular Sun/Moon theme icon, and matching circular Gear Settings icon; live NVEncC/GPU status pill anchored at the bottom right.
@@ -36,14 +41,17 @@
 
 ## Installation
 
-Download `v1.0.5` from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
+Download `v1.0.6` from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
 
-| Package | Use Case | Config Location |
-| :--- | :--- | :--- |
-| `FluxBrake-1.0.5-win-x64-Setup.exe` | Standard Windows installer (auto-detects OS language, Start Menu & optional desktop shortcut) | `%APPDATA%\FluxBrake\config.json` |
-| `FluxBrake-1.0.5-win-x64-Portable.zip` | Extract-and-run portable edition (`portable.mode`) | `config.json` beside `FluxBrake.exe` |
+| Package | Platform & Purpose |
+| :--- | :--- |
+| `FluxBrake-1.0.6-win-x64-Setup.exe` | Windows 10/11 installer (self-contained .NET 10, seamless upgrade) |
+| `FluxBrake-1.0.6-win-x64-Portable.zip` | Windows 10/11 portable edition (`config.json` beside `FluxBrake.exe`) |
+| `FluxBrake-1.0.6-macos-arm64.dmg` | macOS Apple Silicon native SwiftUI client (VideoToolbox + Monitor API) |
+| `FluxBrake-1.0.6-fnos-x86.fpk` | fnOS NAS native package (bundled static `ffmpeg`/`ffprobe` + gateway UI + Worker API `:19821`) |
+| `FluxBrake-1.0.6-android.apk` | Android 8.0+ live queue monitor & controller (Windows / Mac / fnOS) |
 
-Both packages are **self-contained** (.NET runtime included).
+Both Windows packages are **self-contained** (.NET runtime included).
 
 ## External Engines
 

@@ -293,6 +293,29 @@ public static partial class PathNamingService
         }
     }
 
+    public static (bool HasData, int Count, long TotalInputBytes, long TotalOutputBytes, long SavedBytes, double PercentDelta, bool IsSmaller) CalculateTotalSizeSummary(IEnumerable<QueueItem> items)
+    {
+        var count = 0;
+        long totalIn = 0;
+        long totalOut = 0;
+        foreach (var item in items)
+        {
+            if (item.State == QueueItemState.Completed && item.InputBytes > 0 && item.OutputBytes > 0)
+            {
+                count++;
+                totalIn += item.InputBytes;
+                totalOut += item.OutputBytes;
+            }
+        }
+
+        if (count == 0 || totalIn <= 0)
+            return (false, 0, 0, 0, 0, 0, true);
+
+        var saved = totalIn - totalOut;
+        var deltaPct = ((double)totalOut / totalIn - 1.0) * 100.0;
+        return (true, count, totalIn, totalOut, saved, deltaPct, totalOut <= totalIn);
+    }
+
     public static string FormatBytes(long bytes)
     {
         if (bytes <= 0) return "0 B";

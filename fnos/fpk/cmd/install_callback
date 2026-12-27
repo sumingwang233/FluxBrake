@@ -1,0 +1,20 @@
+#!/bin/bash
+set -e
+APP_DIR="$TRIM_APPDEST"
+CFG="$TRIM_PKGETC/config.json"
+PY=''
+for cand in /var/apps/python312/target/bin/python3 /usr/bin/python3 "$(command -v python3 2>/dev/null)"; do
+  if [ -n "$cand" ] && [ -x "$cand" ]; then PY="$cand"; break; fi
+done
+LOG="${TRIM_TEMP_LOGFILE:-/dev/null}"
+PKG_LOG="${TRIM_PKGVAR:-/tmp}/install.log"
+mkdir -p "${TRIM_PKGVAR:-/tmp}/work" "${TRIM_PKGETC:-/tmp/etc}" 2>/dev/null || true
+if [ -z "$PY" ]; then
+  echo '未找到可用的 Python 3 运行时。' > "$LOG"
+  exit 1
+fi
+if [ ! -x "$APP_DIR/bin/ffmpeg" ] || [ ! -x "$APP_DIR/bin/ffprobe" ]; then
+  echo '应用包缺少内置 ffmpeg/ffprobe（bin/ 目录）。' > "$LOG"
+  exit 1
+fi
+"$PY" -X utf8 "$APP_DIR/fluxbrake_fnos.py" setup --config "$CFG" >>"$PKG_LOG" 2>&1

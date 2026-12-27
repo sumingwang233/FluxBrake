@@ -20,7 +20,9 @@ public partial class MainWindow : Window
     private readonly AppConfig _config;
     private readonly ObservableCollection<QueueItem> _queue = [];
     private readonly ObservableCollection<string> _excludedExts = [];
+    private readonly ObservableCollection<RemoteServerNode> _remoteNodes = [];
     private bool _isLoadingUi = true;
+    private bool _isLoadingNodeUi;
     private bool _queueRestored;
     private bool _isEncoding;
     private bool _isSettingsOpen;
@@ -32,7 +34,9 @@ public partial class MainWindow : Window
     private long _nextQueueOrder;
     private bool _forceExit;
     private bool _shownTrayBalloon;
+    private bool _showOverallSizeSummary;
     private TrayIconService? _trayIcon;
+    private MonitorApiServer? _monitorServer;
     private CancellationTokenSource? _cts;
     private ProcessPauseController? _pauseCtrl;
     private readonly object _consoleLock = new();
@@ -70,6 +74,7 @@ public partial class MainWindow : Window
 
         QueueGrid.ItemsSource = _queue;
         LstExcludedExt.ItemsSource = _excludedExts;
+        LstRemoteNodes.ItemsSource = _remoteNodes;
 
         PopulateFontFamilies();
         LoadConfigToUi();
@@ -80,6 +85,7 @@ public partial class MainWindow : Window
         if (Application.Current is not null)
             Application.Current.SessionEnding += (_, _) => _forceExit = true;
         RefreshAllLocalizedUi();
+        RestartMonitorApiServer();
 
         SourceInitialized += (_, _) =>
         {
@@ -207,7 +213,11 @@ public partial class MainWindow : Window
 
         var hasNvenc = TranscodeEngine.FindNVEncC(_config) is not null;
         var hasFfprobe = MediaProbeService.FindFfprobe(_config) is not null;
-        var (macReady, macReason) = MacRemoteEngine.ValidateConfig(_config.MacRemote);
+        var enabledNodes = RemoteNodeEngine.GetEnabledValidNodes(_config);
+        var macReady = enabledNodes.Count > 0;
+        var macReason = macReady
+            ? string.Join(", ", enabledNodes.Select(n => n.Name))
+            : LocalizationManager.T("LocAlertNodesNotReady");
 
         BadgeGuideNvenc.Text = LocalizationManager.T(hasNvenc ? "LocGuideCheckOk" : "LocGuideCheckMissing");
         BadgeGuideNvenc.Foreground = hasNvenc ? okBrush : warnBrush;
@@ -222,16 +232,16 @@ public partial class MainWindow : Window
         BadgeGuideMac.Text = LocalizationManager.T(macReady ? "LocGuideCheckOk" : "LocGuideCheckOptional");
         BadgeGuideMac.Foreground = macReady ? okBrush : muteBrush;
         TxtGuideMac.Text = macReady
-            ? LocalizationManager.T("LocGuideCheckMac")
-            : $"{LocalizationManager.T("LocGuideCheckMac")} ({macReason})";
+            ? $"{LocalizationManager.T("LocGuideCheckNodes")} · {macReason}"
+            : LocalizationManager.T("LocGuideCheckNodes");
 
         // Contextual alert strip on Queue Workspace (most actionable first)
         var wasAlertVisible = SetupAlertBanner.Visibility == Visibility.Visible;
         if (_config.ExecutionMode is "remote_mac" or "dual_parallel" && !macReady)
         {
             _alertTargetSection = "mac";
-            TxtAlertMessage.Text = LocalizationManager.T("LocAlertMacNotReady", macReason);
-            BtnAlertPrimary.Content = LocalizationManager.T("LocAlertBtnFixMac");
+            TxtAlertMessage.Text = LocalizationManager.T("LocAlertNodesNotReady");
+            BtnAlertPrimary.Content = LocalizationManager.T("LocAlertBtnFixNodes");
             BtnDismissOnboarding.Visibility = Visibility.Collapsed;
             SetupAlertBanner.Visibility = Visibility.Visible;
         }
@@ -318,27 +328,26 @@ public partial class MainWindow : Window
         CmbLocalConcurrency.SelectedValue = _config.LocalConcurrency.ToString();
         ChkTempWrite.IsChecked = _config.WriteTempThenRename;
         ChkDeleteSource.IsChecked = _config.DeleteSourceAfterSuccess;
+        ChkDiskSpaceGuard.IsChecked = _config.EnableDiskSpaceGuard;
+        TxtMinFreeDiskGb.Text = _config.MinFreeDiskSpaceGb.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
 
-        var mac = _config.MacRemote;
-        TxtMacHost.Text = mac.Host;
-        TxtMacPort.Text = mac.Port.ToString();
-        TxtMacUser.Text = mac.Username;
-        TxtMacKey.Text = mac.IdentityFile;
-        TxtMacWinSrc.Text = mac.WindowsSourcePrefix;
-        TxtMacSrc.Text = mac.MacSourcePrefix;
-        TxtMacWinOut.Text = mac.WindowsOutputPrefix;
-        TxtMacOut.Text = mac.MacOutputPrefix;
-        CmbMacTool.SelectedValue = mac.Tool;
-        TxtMacToolPath.Text = mac.ToolPath;
-        CmbMacEncoder.SelectedValue = mac.VideoEncoder;
-        CmbMacPreset.SelectedValue = mac.Preset;
-        SldMacQuality.Value = mac.Quality;
-        LblMacQuality.Text = mac.Quality.ToString();
-        CmbMacPriority.SelectedValue = mac.ProcessPriority;
-        CmbMacConcurrency.SelectedValue = mac.Concurrency.ToString();
-        ChkMacLocalCache.IsChecked = mac.UseLocalCache;
-        ChkMacHwDecode.IsChecked = mac.EnableHardwareDecode;
-        TxtMacExtraArgs.Text = mac.ExtraArgs;
+        ChkEnableMonitorApi.IsChecked = _config.EnableMonitorApi;
+        TxtMonitorApiPort.Text = _config.MonitorApiPort.ToString();
+        TxtMonitorApiToken.Text = _config.MonitorApiToken;
+
+        _remoteNodes.Clear();
+        foreach (var n in _config.RemoteNodes)
+            _remoteNodes.Add(n);
+        if (_remoteNodes.Count > 0)
+        {
+            LstRemoteNodes.SelectedIndex = 0;
+            LoadSelectedNodeToEditor(_remoteNodes[0]);
+        }
+        else
+        {
+            LoadSelectedNodeToEditor(null);
+        }
+        RefreshDiskFreeLiveText();
     }
 
     private void SaveUiToConfig()
@@ -395,26 +404,12 @@ public partial class MainWindow : Window
         if (CmbLocalConcurrency.SelectedValue is string lConcStr && int.TryParse(lConcStr, out var lConc)) _config.LocalConcurrency = Math.Clamp(lConc, 1, 4);
         _config.WriteTempThenRename = ChkTempWrite.IsChecked == true;
         _config.DeleteSourceAfterSuccess = ChkDeleteSource.IsChecked == true;
+        _config.EnableDiskSpaceGuard = ChkDiskSpaceGuard.IsChecked == true;
+        if (double.TryParse(TxtMinFreeDiskGb.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var minGb))
+            _config.MinFreeDiskSpaceGb = minGb;
 
-        var mac = _config.MacRemote;
-        mac.Host = TxtMacHost.Text.Trim();
-        if (int.TryParse(TxtMacPort.Text.Trim(), out var port)) mac.Port = port;
-        mac.Username = TxtMacUser.Text.Trim();
-        mac.IdentityFile = TxtMacKey.Text.Trim();
-        mac.WindowsSourcePrefix = TxtMacWinSrc.Text.Trim();
-        mac.MacSourcePrefix = TxtMacSrc.Text.Trim();
-        mac.WindowsOutputPrefix = TxtMacWinOut.Text.Trim();
-        mac.MacOutputPrefix = TxtMacOut.Text.Trim();
-        if (CmbMacTool.SelectedValue is string mTool) mac.Tool = mTool;
-        mac.ToolPath = TxtMacToolPath.Text.Trim();
-        if (CmbMacEncoder.SelectedValue is string mEnc) mac.VideoEncoder = mEnc;
-        if (CmbMacPreset.SelectedValue is string mPre) mac.Preset = mPre;
-        mac.Quality = (int)Math.Round(SldMacQuality.Value);
-        if (CmbMacPriority.SelectedValue is string mPri) mac.ProcessPriority = mPri;
-        if (CmbMacConcurrency.SelectedValue is string mConcStr && int.TryParse(mConcStr, out var mConc)) mac.Concurrency = Math.Clamp(mConc, 1, 3);
-        mac.UseLocalCache = ChkMacLocalCache.IsChecked == true;
-        mac.EnableHardwareDecode = ChkMacHwDecode.IsChecked == true;
-        mac.ExtraArgs = TxtMacExtraArgs.Text.Trim();
+        SaveEditorToSelectedNode();
+        _config.RemoteNodes = _remoteNodes.ToList();
 
         try { _config.Save(); } catch { }
         UpdateNamingPreview();
@@ -423,6 +418,7 @@ public partial class MainWindow : Window
         RefreshEngineStatusText();
         UpdateGpuBadgeText();
         RefreshReadinessAndGuide();
+        RefreshDiskFreeLiveText();
     }
 
     private void RefreshAllLocalizedUi()
@@ -436,9 +432,11 @@ public partial class MainWindow : Window
         UpdateNamingPreview();
         UpdateConfigSummaryPills();
         UpdateQueueStats();
+        UpdateOverallSizeSummary(_showOverallSizeSummary);
         RefreshEngineStatusText();
         UpdateGpuBadgeText();
         RefreshReadinessAndGuide();
+        RefreshDiskFreeLiveText();
         foreach (var q in _queue)
             q.RefreshLocalizedStatus();
         if (!_isEncoding && _queue.Count == 0)
@@ -798,6 +796,8 @@ public partial class MainWindow : Window
     {
         if (LblMacQuality is not null)
             LblMacQuality.Text = Math.Round(e.NewValue).ToString("0");
+        if (_isLoadingNodeUi)
+            return;
         SaveUiToConfig();
     }
 
@@ -1127,24 +1127,43 @@ public partial class MainWindow : Window
         }
 
         var mode = _config.ExecutionMode;
-        if (mode == "remote_mac")
+        var enabledNodes = RemoteNodeEngine.GetEnabledValidNodes(_config);
+        if (mode == "remote_mac" && enabledNodes.Count == 0)
         {
-            var (macReady, macReason) = MacRemoteEngine.ValidateConfig(_config.MacRemote);
-            if (!macReady)
-            {
-                MessageBox.Show(this,
-                    LocalizationManager.T("LocAlertMacNotReady", macReason),
-                    LocalizationManager.T("LocMsgMacConfigNotReadyTitle"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-                SetSettingsOpen(true, "mac");
-                return;
-            }
+            MessageBox.Show(this,
+                LocalizationManager.T("LocAlertNodesNotReady"),
+                LocalizationManager.T("LocMsgRemoteClusterNotReady"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            SetSettingsOpen(true, "mac");
+            return;
+        }
+
+        // Pre-start disk space guard check
+        var initialProbePath = PathNamingService.BuildOutputPath(targets[0], _config).FinalPath;
+        if (string.IsNullOrWhiteSpace(initialProbePath))
+            initialProbePath = PathNamingService.GetOutputRootBase(_config);
+        var (spaceOk, _, freeGb, rootLabel) = DiskSpaceGuardService.CheckTargetSpace(
+            initialProbePath, _config.MinFreeDiskSpaceGb, _config.EnableDiskSpaceGuard);
+        if (!spaceOk)
+        {
+            var msg = LocalizationManager.T("LocMsgDiskLowBeforeStart", rootLabel, freeGb, _config.MinFreeDiskSpaceGb);
+            OverallStatusText.Text = msg;
+            StatusBarText.Text = msg;
+            AppendConsoleLine(msg);
+            _trayIcon?.ShowWarningNotification(
+                LocalizationManager.T("LocTrayDiskLowTitle"),
+                LocalizationManager.T("LocTrayDiskLowBody", rootLabel, freeGb, _config.MinFreeDiskSpaceGb));
+            if (IsVisible)
+                MessageBox.Show(this, msg, LocalizationManager.T("LocDlgInfoTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
 
         _cts = new CancellationTokenSource();
         _pauseCtrl = new ProcessPauseController();
         _pauseCtrl.StateChanged += () => Dispatcher.BeginInvoke(DispatcherPriority.Background, UpdateRunningPauseBanner);
+        _showOverallSizeSummary = false;
+        OverallSizeSummaryBorder.Visibility = Visibility.Collapsed;
         SetEncodingUiState(true);
         OverallProgressBar.Value = 0;
         OverallProgressText.Text = $"0 / {targets.Count}";
@@ -1155,9 +1174,54 @@ public partial class MainWindow : Window
         var finished = 0;
         var total = targets.Count;
         var stoppedByInfra = false;
+        var stoppedByDiskGuard = 0;
         var wasCanceled = false;
+        var diskLowMsg = string.Empty;
         var ct = _cts.Token;
         var pauseCtrl = _pauseCtrl;
+
+        void TriggerDiskLowStop(string root, double curFreeGb)
+        {
+            if (Interlocked.Exchange(ref stoppedByDiskGuard, 1) != 0)
+                return;
+            var msg = LocalizationManager.T("LocMsgDiskLowStopped", root, curFreeGb, _config.MinFreeDiskSpaceGb);
+            diskLowMsg = msg;
+            AppendConsoleLine(msg);
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                OverallStatusText.Text = msg;
+                StatusBarText.Text = msg;
+                _trayIcon?.ShowWarningNotification(
+                    LocalizationManager.T("LocTrayDiskLowTitle"),
+                    LocalizationManager.T("LocTrayDiskLowBody", root, curFreeGb, _config.MinFreeDiskSpaceGb));
+            });
+            pauseCtrl.ReleaseForCancel();
+            _cts?.Cancel();
+        }
+
+        bool EnsureDiskSpaceForPath(string? targetPath)
+        {
+            var checkPath = string.IsNullOrWhiteSpace(targetPath) ? initialProbePath : targetPath;
+            var (okSp, _, fGb, rLbl) = DiskSpaceGuardService.CheckTargetSpace(
+                checkPath, _config.MinFreeDiskSpaceGb, _config.EnableDiskSpaceGuard);
+            if (!okSp)
+            {
+                TriggerDiskLowStop(rLbl, fGb);
+                return false;
+            }
+            return true;
+        }
+
+        using var diskWatchCts = new CancellationTokenSource();
+        var diskWatchTask = Task.Run(async () =>
+        {
+            while (!diskWatchCts.Token.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                await Task.Delay(3000, diskWatchCts.Token).ContinueWith(_ => { });
+                if (diskWatchCts.Token.IsCancellationRequested || ct.IsCancellationRequested) break;
+                if (!EnsureDiskSpaceForPath(initialProbePath)) break;
+            }
+        });
 
         var reserveLock = new object();
         var reservedOutputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1168,7 +1232,6 @@ public partial class MainWindow : Window
         }
 
         var localWorkers = Math.Clamp(_config.LocalConcurrency, 1, 4);
-        var macWorkers = Math.Clamp(_config.MacRemote.Concurrency, 1, 3);
         var macHintLogged = 0;
 
         void MaybeLogMacBinaryHint(string errText)
@@ -1187,18 +1250,18 @@ public partial class MainWindow : Window
         {
             if (mode == "dual_parallel")
             {
-                var (macReady, macReason) = MacRemoteEngine.ValidateConfig(_config.MacRemote);
-                var scheduler = new DualParallelScheduler(targets);
-                var macTaskCount = macReady ? Math.Min(macWorkers, total) : 0;
+                var scheduler = new MultiNodeScheduler(targets);
+                var activeRemoteNodes = enabledNodes.Count;
                 var localTaskCount = Math.Min(localWorkers, total);
-                var activeMacWorkers = macTaskCount;
-                var macWorkerDone = macTaskCount == 0 ? 1 : 0;
-                var macInfraErrors = 0;
-                var macTripped = false;
+                var remoteTasks = new List<Task>();
+                var aliveRemoteNodeCount = activeRemoteNodes;
+                var nodeSummaryParts = new List<string> { $"NV×{localTaskCount}" };
+                foreach (var n in enabledNodes)
+                    nodeSummaryParts.Add($"{n.Name}×{Math.Min(n.Concurrency, total)}");
 
-                if (!macReady)
+                if (activeRemoteNodes == 0)
                 {
-                    AppendConsoleLine(LocalizationManager.T("LocMsgDualFallbackNotice", macReason));
+                    AppendConsoleLine(LocalizationManager.T("LocMsgClusterFallbackLocal"));
                     SetActiveEncodingStatus(
                         localTaskCount > 1
                             ? LocalizationManager.T("LocMsgLocalRunningMulti", localTaskCount, total)
@@ -1209,9 +1272,7 @@ public partial class MainWindow : Window
                 {
                     AppendConsoleLine(LocalizationManager.T("LocMsgDualSizePolicy"));
                     SetActiveEncodingStatus(
-                        (localTaskCount > 1 || macTaskCount > 1)
-                            ? LocalizationManager.T("LocMsgDualRunningMulti", total, localTaskCount, macTaskCount)
-                            : LocalizationManager.T("LocMsgDualRunning", total),
+                        LocalizationManager.T("LocMsgClusterRunning", total, string.Join(" + ", nodeSummaryParts)),
                         LocalizationManager.T("LocMsgDualStatusBar"));
                 }
 
@@ -1221,13 +1282,20 @@ public partial class MainWindow : Window
                     {
                         try { await pauseCtrl.WaitIfPausedAsync(ct); }
                         catch (OperationCanceledException) { break; }
+                        if (!EnsureDiskSpaceForPath(initialProbePath)) break;
 
                         if (!scheduler.TryTakeForLocal(out var item) || item is null)
                         {
-                            if (Volatile.Read(ref macWorkerDone) == 1 && scheduler.IsEmpty)
+                            if (Volatile.Read(ref aliveRemoteNodeCount) <= 0 && scheduler.IsEmpty)
                                 break;
                             await Task.Delay(120, ct).ContinueWith(_ => { });
                             continue;
+                        }
+
+                        if (!EnsureDiskSpaceForPath(item.OutputPath))
+                        {
+                            scheduler.ReturnToLocalOnly(item);
+                            break;
                         }
 
                         var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
@@ -1245,174 +1313,183 @@ public partial class MainWindow : Window
                     }
                 }
 
-                async Task RunMacWorkerAsync()
+                Task StartNodeWorkers(RemoteServerNode node)
                 {
-                    try
+                    var nodeWorkers = Math.Min(Math.Clamp(node.Concurrency, 1, 4), total);
+                    var nodeInfraErrs = 0;
+                    var nodeTripped = false;
+                    var nodeActiveCount = nodeWorkers;
+
+                    async Task RunSingleNodeWorkerAsync()
                     {
-                        while (!ct.IsCancellationRequested && !Volatile.Read(ref macTripped))
+                        try
                         {
-                            try { await pauseCtrl.WaitIfPausedAsync(ct); }
-                            catch (OperationCanceledException) { break; }
-                            if (!scheduler.TryTakeForMac(it => MacRemoteEngine.CanHandleSource(it, _config), out var item) || item is null)
-                                break;
-
-                            var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
-                            if (outcome == MacTranscodeOutcome.InfraFailed && !ct.IsCancellationRequested)
+                            while (!ct.IsCancellationRequested && !Volatile.Read(ref nodeTripped))
                             {
-                                var errText = item.ErrorMessage;
-                                MaybeLogMacBinaryHint(errText);
-                                item.ProgressPercent = 0;
-                                item.ErrorMessage = string.Empty;
-                                item.SpeedInfo = string.Empty;
-                                item.State = QueueItemState.Waiting;
-                                scheduler.ReturnToLocalOnly(item);
-                                AppendConsoleLine(LocalizationManager.T("LocMsgMacRequeue", item.FileName, errText));
-
-                                var errs = Interlocked.Increment(ref macInfraErrors);
-                                if (errs >= 2)
-                                {
-                                    Volatile.Write(ref macTripped, true);
-                                    AppendConsoleLine(LocalizationManager.T("LocMsgMacCircuitBreak", errText));
+                                try { await pauseCtrl.WaitIfPausedAsync(ct); }
+                                catch (OperationCanceledException) { break; }
+                                if (!EnsureDiskSpaceForPath(initialProbePath)) break;
+                                if (!scheduler.TryTakeForRemote(it => RemoteNodeEngine.CanHandleSource(it, _config, node), out var item) || item is null)
                                     break;
+
+                                var outcome = await RemoteNodeEngine.TranscodeItemAsync(item, _config, node, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
+                                if (outcome == MacTranscodeOutcome.InfraFailed && !ct.IsCancellationRequested)
+                                {
+                                    var errText = item.ErrorMessage;
+                                    if (node.NodeType == "mac_ssh") MaybeLogMacBinaryHint(errText);
+                                    item.ProgressPercent = 0;
+                                    item.ErrorMessage = string.Empty;
+                                    item.SpeedInfo = string.Empty;
+                                    item.State = QueueItemState.Waiting;
+                                    if (Volatile.Read(ref aliveRemoteNodeCount) > 1)
+                                        scheduler.ReturnToShared(item);
+                                    else
+                                        scheduler.ReturnToLocalOnly(item);
+                                    AppendConsoleLine(LocalizationManager.T("LocMsgNodeRequeue", node.Name, item.FileName, errText));
+
+                                    if (Interlocked.Increment(ref nodeInfraErrs) >= 2)
+                                    {
+                                        Volatile.Write(ref nodeTripped, true);
+                                        AppendConsoleLine(LocalizationManager.T("LocMsgNodeCircuitBreak", node.Name, errText));
+                                        break;
+                                    }
+                                    continue;
                                 }
-                                continue;
+
+                                if (outcome is MacTranscodeOutcome.Success or MacTranscodeOutcome.Skipped)
+                                    Interlocked.Exchange(ref nodeInfraErrs, 0);
+
+                                if (outcome == MacTranscodeOutcome.Skipped) Interlocked.Increment(ref skipped);
+                                else if (outcome == MacTranscodeOutcome.Success) Interlocked.Increment(ref ok);
+                                else if (!ct.IsCancellationRequested)
+                                {
+                                    if (node.NodeType == "mac_ssh") MaybeLogMacBinaryHint(item.ErrorMessage);
+                                    Interlocked.Increment(ref failed);
+                                }
+
+                                var doneNow = Interlocked.Increment(ref finished);
+                                _ = Dispatcher.BeginInvoke(() =>
+                                {
+                                    OverallProgressBar.Value = (double)doneNow / total * 100.0;
+                                    OverallProgressText.Text = $"{doneNow} / {total}";
+                                    UpdateQueueStats();
+                                });
                             }
-
-                            if (outcome == MacTranscodeOutcome.Success || outcome == MacTranscodeOutcome.Skipped)
-                                Interlocked.Exchange(ref macInfraErrors, 0);
-
-                            if (outcome == MacTranscodeOutcome.Skipped) Interlocked.Increment(ref skipped);
-                            else if (outcome == MacTranscodeOutcome.Success) Interlocked.Increment(ref ok);
-                            else if (!ct.IsCancellationRequested)
-                            {
-                                MaybeLogMacBinaryHint(item.ErrorMessage);
-                                Interlocked.Increment(ref failed);
-                            }
-
-                            var doneNow = Interlocked.Increment(ref finished);
-                            _ = Dispatcher.BeginInvoke(() =>
-                            {
-                                OverallProgressBar.Value = (double)doneNow / total * 100.0;
-                                OverallProgressText.Text = $"{doneNow} / {total}";
-                                UpdateQueueStats();
-                            });
+                        }
+                        finally
+                        {
+                            if (Interlocked.Decrement(ref nodeActiveCount) <= 0)
+                                Interlocked.Decrement(ref aliveRemoteNodeCount);
                         }
                     }
-                    finally
-                    {
-                        if (Interlocked.Decrement(ref activeMacWorkers) <= 0)
-                            Volatile.Write(ref macWorkerDone, 1);
-                    }
+
+                    return Task.WhenAll(Enumerable.Range(0, nodeWorkers).Select(_ => RunSingleNodeWorkerAsync()));
                 }
 
                 var workerTasks = new List<Task>();
                 for (var w = 0; w < localTaskCount; w++)
                     workerTasks.Add(RunLocalWorkerAsync());
-                for (var w = 0; w < macTaskCount; w++)
-                    workerTasks.Add(RunMacWorkerAsync());
+                foreach (var node in enabledNodes)
+                    remoteTasks.Add(StartNodeWorkers(node));
+                workerTasks.AddRange(remoteTasks);
                 await Task.WhenAll(workerTasks);
 
-                OverallStatusText.Text = ct.IsCancellationRequested
-                    ? LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed)
-                    : LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed);
+                OverallStatusText.Text = Volatile.Read(ref stoppedByDiskGuard) == 1
+                    ? diskLowMsg
+                    : ct.IsCancellationRequested
+                        ? LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed)
+                        : LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed);
             }
             else if (mode == "remote_mac")
             {
-                var consecutiveInfra = 0;
-                var macTaskCount = Math.Min(macWorkers, total);
-                var nodeLabel = LocalizationManager.T("LocMsgNodeMac");
+                var scheduler = new MultiNodeScheduler(targets);
+                var aliveNodes = enabledNodes.Count;
+                var summaryParts = enabledNodes.Select(n => $"{n.Name}×{Math.Min(n.Concurrency, total)}").ToList();
+                SetActiveEncodingStatus(
+                    LocalizationManager.T("LocMsgClusterRunning", total, string.Join(" + ", summaryParts)),
+                    LocalizationManager.T("LocMsgLocalStatusBar", string.Join(", ", enabledNodes.Select(n => n.Name))));
 
-                if (macTaskCount == 1)
+                Task StartRemoteOnlyNode(RemoteServerNode node)
                 {
-                    for (var i = 0; i < total; i++)
-                    {
-                        if (ct.IsCancellationRequested) break;
-                        try { await pauseCtrl.WaitIfPausedAsync(ct); }
-                        catch (OperationCanceledException) { break; }
-                        var item = targets[i];
-                        SetActiveEncodingStatus(
-                            $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}",
-                            LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel));
+                    var nodeWorkers = Math.Min(Math.Clamp(node.Concurrency, 1, 4), total);
+                    var nodeInfraErrs = 0;
+                    var nodeTripped = false;
+                    var nodeActiveCount = nodeWorkers;
 
-                        var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
-                        if (outcome == MacTranscodeOutcome.Skipped) { skipped++; consecutiveInfra = 0; }
-                        else if (outcome == MacTranscodeOutcome.Success) { ok++; consecutiveInfra = 0; }
-                        else if (!ct.IsCancellationRequested)
+                    async Task RunWorkerAsync()
+                    {
+                        try
                         {
-                            MaybeLogMacBinaryHint(item.ErrorMessage);
-                            failed++;
-                            if (outcome == MacTranscodeOutcome.InfraFailed)
+                            while (!ct.IsCancellationRequested && !Volatile.Read(ref nodeTripped))
                             {
-                                consecutiveInfra++;
-                                if (consecutiveInfra >= 3)
-                                {
-                                    stoppedByInfra = true;
-                                    OverallProgressBar.Value = (double)(i + 1) / total * 100.0;
-                                    OverallProgressText.Text = $"{i + 1} / {total}";
-                                    UpdateQueueStats();
+                                try { await pauseCtrl.WaitIfPausedAsync(ct); }
+                                catch (OperationCanceledException) { break; }
+                                if (!EnsureDiskSpaceForPath(initialProbePath)) break;
+                                if (!scheduler.TryTakeForRemote(it => RemoteNodeEngine.CanHandleSource(it, _config, node), out var item) || item is null)
                                     break;
+
+                                var outcome = await RemoteNodeEngine.TranscodeItemAsync(item, _config, node, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
+                                if (outcome == MacTranscodeOutcome.InfraFailed && !ct.IsCancellationRequested)
+                                {
+                                    var errText = item.ErrorMessage;
+                                    if (node.NodeType == "mac_ssh") MaybeLogMacBinaryHint(errText);
+                                    if (Interlocked.Increment(ref nodeInfraErrs) >= 2)
+                                    {
+                                        Volatile.Write(ref nodeTripped, true);
+                                        AppendConsoleLine(LocalizationManager.T("LocMsgNodeCircuitBreak", node.Name, errText));
+                                        item.ProgressPercent = 0;
+                                        item.ErrorMessage = string.Empty;
+                                        item.SpeedInfo = string.Empty;
+                                        item.State = QueueItemState.Waiting;
+                                        scheduler.ReturnToShared(item);
+                                        break;
+                                    }
+                                    Interlocked.Increment(ref failed);
                                 }
-                            }
-                            else
-                            {
-                                consecutiveInfra = 0;
+                                else if (outcome == MacTranscodeOutcome.Skipped)
+                                {
+                                    Interlocked.Increment(ref skipped);
+                                    Interlocked.Exchange(ref nodeInfraErrs, 0);
+                                }
+                                else if (outcome == MacTranscodeOutcome.Success)
+                                {
+                                    Interlocked.Increment(ref ok);
+                                    Interlocked.Exchange(ref nodeInfraErrs, 0);
+                                }
+                                else if (!ct.IsCancellationRequested)
+                                {
+                                    if (node.NodeType == "mac_ssh") MaybeLogMacBinaryHint(item.ErrorMessage);
+                                    Interlocked.Increment(ref failed);
+                                }
+
+                                var doneNow = Interlocked.Increment(ref finished);
+                                _ = Dispatcher.BeginInvoke(() =>
+                                {
+                                    OverallProgressBar.Value = (double)doneNow / total * 100.0;
+                                    OverallProgressText.Text = $"{doneNow} / {total}";
+                                    UpdateQueueStats();
+                                });
                             }
                         }
-
-                        OverallProgressBar.Value = (double)(i + 1) / total * 100.0;
-                        OverallProgressText.Text = $"{i + 1} / {total}";
-                        UpdateQueueStats();
-                    }
-                }
-                else
-                {
-                    var workQueue = new ConcurrentQueue<QueueItem>(targets);
-                    SetActiveEncodingStatus(
-                        LocalizationManager.T("LocMsgMacRunningMulti", macTaskCount, total),
-                        LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel));
-
-                    async Task RunMacPoolWorkerAsync()
-                    {
-                        while (!ct.IsCancellationRequested && !Volatile.Read(ref stoppedByInfra))
+                        finally
                         {
-                            try { await pauseCtrl.WaitIfPausedAsync(ct); }
-                            catch (OperationCanceledException) { break; }
-                            if (!workQueue.TryDequeue(out var item))
-                                break;
-
-                            var outcome = await MacRemoteEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
-                            if (outcome == MacTranscodeOutcome.Skipped) { Interlocked.Increment(ref skipped); Interlocked.Exchange(ref consecutiveInfra, 0); }
-                            else if (outcome == MacTranscodeOutcome.Success) { Interlocked.Increment(ref ok); Interlocked.Exchange(ref consecutiveInfra, 0); }
-                            else if (!ct.IsCancellationRequested)
+                            if (Interlocked.Decrement(ref nodeActiveCount) <= 0)
                             {
-                                MaybeLogMacBinaryHint(item.ErrorMessage);
-                                Interlocked.Increment(ref failed);
-                                if (outcome == MacTranscodeOutcome.InfraFailed)
-                                {
-                                    if (Interlocked.Increment(ref consecutiveInfra) >= 3)
-                                        Volatile.Write(ref stoppedByInfra, true);
-                                }
-                                else
-                                {
-                                    Interlocked.Exchange(ref consecutiveInfra, 0);
-                                }
+                                if (Interlocked.Decrement(ref aliveNodes) <= 0 && !scheduler.IsEmpty && !ct.IsCancellationRequested)
+                                    stoppedByInfra = true;
                             }
-
-                            var doneNow = Interlocked.Increment(ref finished);
-                            _ = Dispatcher.BeginInvoke(() =>
-                            {
-                                OverallProgressBar.Value = (double)doneNow / total * 100.0;
-                                OverallProgressText.Text = $"{doneNow} / {total}";
-                                UpdateQueueStats();
-                            });
                         }
                     }
 
-                    await Task.WhenAll(Enumerable.Range(0, macTaskCount).Select(_ => RunMacPoolWorkerAsync()));
+                    return Task.WhenAll(Enumerable.Range(0, nodeWorkers).Select(_ => RunWorkerAsync()));
                 }
 
-                if (stoppedByInfra)
-                    OverallStatusText.Text = LocalizationManager.T("LocMsgMacStoppedInfra", ok, skipped, failed);
+                await Task.WhenAll(enabledNodes.Select(StartRemoteOnlyNode));
+
+                if (Volatile.Read(ref stoppedByDiskGuard) == 1)
+                    OverallStatusText.Text = diskLowMsg;
+                else if (stoppedByInfra)
+                    OverallStatusText.Text = LocalizationManager.T("LocMsgClusterStoppedInfra", ok, skipped, failed);
                 else if (ct.IsCancellationRequested)
                     OverallStatusText.Text = LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed);
                 else
@@ -1431,6 +1508,7 @@ public partial class MainWindow : Window
                         try { await pauseCtrl.WaitIfPausedAsync(ct); }
                         catch (OperationCanceledException) { break; }
                         var item = targets[i];
+                        if (!EnsureDiskSpaceForPath(item.OutputPath)) break;
                         SetActiveEncodingStatus(
                             $"[{nodeLabel}] [{i + 1}/{total}] {item.FileName}",
                             LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel));
@@ -1458,8 +1536,10 @@ public partial class MainWindow : Window
                         {
                             try { await pauseCtrl.WaitIfPausedAsync(ct); }
                             catch (OperationCanceledException) { break; }
+                            if (!EnsureDiskSpaceForPath(initialProbePath)) break;
                             if (!workQueue.TryDequeue(out var item))
                                 break;
+                            if (!EnsureDiskSpaceForPath(item.OutputPath)) break;
 
                             var success = await TranscodeEngine.TranscodeItemAsync(item, _config, AppendConsoleLine, ct, ReserveOutput, pauseCtrl);
                             if (item.State == QueueItemState.Skipped) Interlocked.Increment(ref skipped);
@@ -1479,7 +1559,9 @@ public partial class MainWindow : Window
                     await Task.WhenAll(Enumerable.Range(0, localTaskCount).Select(_ => RunLocalPoolWorkerAsync()));
                 }
 
-                if (ct.IsCancellationRequested)
+                if (Volatile.Read(ref stoppedByDiskGuard) == 1)
+                    OverallStatusText.Text = diskLowMsg;
+                else if (ct.IsCancellationRequested)
                     OverallStatusText.Text = LocalizationManager.T("LocMsgStoppedSummary", ok, skipped, failed);
                 else
                     OverallStatusText.Text = LocalizationManager.T("LocMsgAllDoneSummary", ok, skipped, failed);
@@ -1488,16 +1570,20 @@ public partial class MainWindow : Window
         }
         finally
         {
+            diskWatchCts.Cancel();
+            try { await diskWatchTask; } catch { }
             SetEncodingUiState(false);
             _pauseCtrl = null;
             _cts?.Dispose();
             _cts = null;
-            StatusBarText.Text = LocalizationManager.T("LocStatusReady");
+            StatusBarText.Text = Volatile.Read(ref stoppedByDiskGuard) == 1 ? diskLowMsg : LocalizationManager.T("LocStatusReady");
             UpdateQueueStats();
+            UpdateOverallSizeSummary(showAfterComplete: true);
+            RefreshDiskFreeLiveText();
             FlushPersistQueueSync();
         }
 
-        if (!wasCanceled && !stoppedByInfra && total > 0)
+        if (!wasCanceled && !stoppedByInfra && Volatile.Read(ref stoppedByDiskGuard) == 0 && total > 0)
             HandleQueueCompletedAction(ok, skipped, failed);
     }
 
@@ -1566,6 +1652,7 @@ public partial class MainWindow : Window
             _queue.Remove(item);
         }
         UpdateQueueStats();
+        UpdateOverallSizeSummary(_showOverallSizeSummary);
     }
 
     private void BtnClearAll_Click(object sender, RoutedEventArgs e)
@@ -1578,6 +1665,8 @@ public partial class MainWindow : Window
         foreach (var item in _queue)
             item.StateChanged -= OnQueueItemStateChanged;
         _queue.Clear();
+        _showOverallSizeSummary = false;
+        OverallSizeSummaryBorder.Visibility = Visibility.Collapsed;
         OverallProgressBar.Value = 0;
         OverallProgressText.Text = "0 / 0";
         OverallStatusText.Text = LocalizationManager.T("LocOverallReady");
@@ -1814,6 +1903,466 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateOverallSizeSummary(bool showAfterComplete)
+    {
+        _showOverallSizeSummary = showAfterComplete;
+        if (!showAfterComplete)
+        {
+            OverallSizeSummaryBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var (hasData, _, totalIn, totalOut, saved, deltaPct, isSmaller) = PathNamingService.CalculateTotalSizeSummary(_queue);
+        if (!hasData)
+        {
+            OverallSizeSummaryBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        OverallSizeSummaryText.Text = LocalizationManager.T(
+            "LocOverallSizeLabel",
+            PathNamingService.FormatBytes(totalIn),
+            PathNamingService.FormatBytes(totalOut));
+        var absPct = Math.Abs(deltaPct).ToString("0.#");
+        var diffStr = PathNamingService.FormatBytes(Math.Abs(saved));
+        OverallSizeDeltaText.Text = LocalizationManager.T(
+            isSmaller ? "LocOverallSizeSaved" : "LocOverallSizeGrew",
+            absPct,
+            diffStr);
+
+        var accent = isSmaller ? "#10B981" : "#F59E0B";
+        var fg = isSmaller ? "#059669" : "#D97706";
+        var bgOuter = isSmaller ? "#1A10B981" : "#1AF59E0B";
+        var bgInner = isSmaller ? "#2B10B981" : "#2BF59E0B";
+        OverallSizeSummaryBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(bgOuter));
+        OverallSizeSummaryBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(isSmaller ? "#4010B981" : "#40F59E0B"));
+        OverallSizeDeltaPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(bgInner));
+        OverallSizeDeltaText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(fg));
+        _ = accent;
+        OverallSizeSummaryBorder.Visibility = Visibility.Visible;
+    }
+
+    private void RefreshDiskFreeLiveText()
+    {
+        if (TxtDiskFreeLive is null) return;
+        var probePath = PathNamingService.GetOutputRootBase(_config);
+        if (DiskSpaceGuardService.TryGetFreeBytes(probePath, out var freeBytes, out var rootLabel))
+        {
+            var freeGb = freeBytes / (1024.0 * 1024.0 * 1024.0);
+            TxtDiskFreeLive.Text = LocalizationManager.T("LocDiskFreeLive", rootLabel, freeGb.ToString("0.1"));
+        }
+        else
+        {
+            TxtDiskFreeLive.Text = string.Empty;
+        }
+    }
+
+    private void MonitorApiConfig_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+        _config.EnableMonitorApi = ChkEnableMonitorApi.IsChecked == true;
+        if (int.TryParse(TxtMonitorApiPort.Text.Trim(), out var mp))
+            _config.MonitorApiPort = mp;
+        _config.MonitorApiToken = TxtMonitorApiToken.Text.Trim();
+        try { _config.Save(); } catch { }
+        RestartMonitorApiServer();
+    }
+
+    private void RestartMonitorApiServer()
+    {
+        _monitorServer?.Dispose();
+        _monitorServer = null;
+
+        if (!_config.EnableMonitorApi)
+        {
+            if (TxtMonitorApiUrls is not null)
+                TxtMonitorApiUrls.Text = "-";
+            return;
+        }
+
+        var server = new MonitorApiServer(BuildMonitorSnapshot, BuildMonitorQueue, GetConsoleTailLines, HandleMonitorControl, _config.MonitorApiToken);
+        if (server.Start(_config.MonitorApiPort, out var err))
+        {
+            _monitorServer = server;
+            var urls = MonitorApiServer.GetLanAddresses(server.Port);
+            if (TxtMonitorApiUrls is not null)
+                TxtMonitorApiUrls.Text = LocalizationManager.T("LocMsgMonitorStarted", string.Join(" · ", urls));
+        }
+        else
+        {
+            server.Dispose();
+            if (TxtMonitorApiUrls is not null)
+                TxtMonitorApiUrls.Text = LocalizationManager.T("LocMsgMonitorFailed", err);
+        }
+    }
+
+    private MonitorApiSnapshot BuildMonitorSnapshot()
+    {
+        if (!Dispatcher.CheckAccess())
+            return Dispatcher.Invoke(BuildMonitorSnapshot);
+
+        var (_, _, totalIn, totalOut, saved, deltaPct, isSmaller) = PathNamingService.CalculateTotalSizeSummary(_queue);
+        var probePath = PathNamingService.GetOutputRootBase(_config);
+        DiskSpaceGuardService.TryGetFreeBytes(probePath, out var freeBytes, out var rootLabel);
+        var done = _queue.Count(i => i.State is QueueItemState.Completed or QueueItemState.Skipped or QueueItemState.Failed);
+        var total = _queue.Count;
+        return new MonitorApiSnapshot
+        {
+            IsEncoding = _isEncoding,
+            IsPaused = _pauseCtrl?.IsInstantPaused == true,
+            ExecutionMode = _config.ExecutionMode,
+            OverallPercent = OverallProgressBar.Value,
+            Finished = done,
+            Total = total,
+            Ok = _queue.Count(i => i.State == QueueItemState.Completed),
+            Skipped = _queue.Count(i => i.State == QueueItemState.Skipped),
+            Failed = _queue.Count(i => i.State == QueueItemState.Failed),
+            StatusText = OverallStatusText.Text,
+            TotalInputBytes = totalIn,
+            TotalOutputBytes = totalOut,
+            SavedBytes = saved,
+            SizeDeltaPercent = deltaPct,
+            SizeIsSmaller = isSmaller,
+            DiskFreeGb = freeBytes / (1024.0 * 1024.0 * 1024.0),
+            DiskRoot = rootLabel,
+            DiskThresholdGb = _config.MinFreeDiskSpaceGb,
+            DiskGuardEnabled = _config.EnableDiskSpaceGuard,
+            GpuBanner = _lastGpuBanner,
+            ActiveNodes = _config.RemoteNodes.Where(n => n.Enabled).Select(n => n.Name).ToList(),
+            Nodes = _config.RemoteNodes.Select(n => new MonitorNodeDto
+            {
+                Id = n.Id,
+                Name = n.Name,
+                Enabled = n.Enabled,
+                NodeType = n.NodeType,
+                Host = n.Host,
+                Port = n.Port,
+                Concurrency = n.Concurrency
+            }).ToList()
+        };
+    }
+
+    private List<MonitorQueueDto> BuildMonitorQueue()
+    {
+        if (!Dispatcher.CheckAccess())
+            return Dispatcher.Invoke(BuildMonitorQueue);
+
+        return _queue.Select(q => new MonitorQueueDto
+        {
+            Id = q.Id,
+            FileName = q.FileName,
+            State = q.State.ToString(),
+            Status = q.Status,
+            Progress = q.ProgressPercent,
+            SpeedInfo = q.SpeedInfo,
+            InputBytes = q.InputBytes,
+            OutputBytes = q.OutputBytes,
+            SizeDeltaBadge = q.SizeDeltaBadge,
+            AssignedNode = q.AssignedNode,
+            IsSelected = q.IsSelected,
+            ErrorMessage = q.ErrorMessage
+        }).ToList();
+    }
+
+    private List<string> GetConsoleTailLines(int tail)
+    {
+        lock (_consoleLock)
+            return _consoleLines.TakeLast(tail).ToList();
+    }
+
+    private bool HandleMonitorControl(string action, string? itemId)
+    {
+        switch (action)
+        {
+            case "start":
+                _ = Dispatcher.BeginInvoke(() => { if (!_isEncoding) BtnStart_Click(this, new RoutedEventArgs()); });
+                return true;
+            case "pause":
+                _ = Dispatcher.BeginInvoke(async () =>
+                {
+                    if (_isEncoding && _pauseCtrl is not null && !_pauseCtrl.IsInstantPaused)
+                    {
+                        await _pauseCtrl.SetInstantPausedAsync(true);
+                        UpdateRunningPauseBanner();
+                    }
+                });
+                return true;
+            case "resume":
+                _ = Dispatcher.BeginInvoke(async () =>
+                {
+                    if (_isEncoding && _pauseCtrl is not null && _pauseCtrl.IsInstantPaused)
+                    {
+                        await _pauseCtrl.SetInstantPausedAsync(false);
+                        UpdateRunningPauseBanner();
+                    }
+                });
+                return true;
+            case "stop":
+                _ = Dispatcher.BeginInvoke(() => { if (_isEncoding) BtnStop_Click(this, new RoutedEventArgs()); });
+                return true;
+            case "retry-failed":
+                _ = Dispatcher.BeginInvoke(() => MenuRetryFailed_Click(this, new RoutedEventArgs()));
+                return true;
+            case "clear-done":
+                _ = Dispatcher.BeginInvoke(() => BtnClearDone_Click(this, new RoutedEventArgs()));
+                return true;
+            case "toggle-item":
+                if (string.IsNullOrWhiteSpace(itemId)) return false;
+                return Dispatcher.Invoke(() =>
+                {
+                    var found = _queue.FirstOrDefault(q => q.Id == itemId);
+                    if (found is null) return false;
+                    found.IsSelected = !found.IsSelected;
+                    UpdateQueueStats();
+                    return true;
+                });
+            case "remove-item":
+                if (string.IsNullOrWhiteSpace(itemId)) return false;
+                return Dispatcher.Invoke(() =>
+                {
+                    var found = _queue.FirstOrDefault(q => q.Id == itemId);
+                    if (found is null || found.State is QueueItemState.EncodingHw or QueueItemState.EncodingSw or QueueItemState.EncodingMac or QueueItemState.Paused)
+                        return false;
+                    found.StateChanged -= OnQueueItemStateChanged;
+                    _queue.Remove(found);
+                    UpdateQueueStats();
+                    return true;
+                });
+            default:
+                return false;
+        }
+    }
+
+    private void BtnCopyMonitorUrl_Click(object sender, RoutedEventArgs e)
+    {
+        var urls = MonitorApiServer.GetLanAddresses(_monitorServer?.Port ?? _config.MonitorApiPort);
+        var url = urls.FirstOrDefault() ?? $"http://127.0.0.1:{_config.MonitorApiPort}";
+        Clipboard.SetText(url);
+        StatusBarText.Text = LocalizationManager.T("LocMsgMonitorCopied", url);
+    }
+
+    private void BtnOpenMonitorWeb_Click(object sender, RoutedEventArgs e)
+    {
+        var port = _monitorServer?.Port ?? _config.MonitorApiPort;
+        var tokenQuery = string.IsNullOrWhiteSpace(_config.MonitorApiToken) ? string.Empty : $"?token={Uri.EscapeDataString(_config.MonitorApiToken)}";
+        Process.Start(new ProcessStartInfo { FileName = $"http://127.0.0.1:{port}/{tokenQuery}", UseShellExecute = true });
+    }
+
+    private RemoteServerNode? SelectedNode => LstRemoteNodes.SelectedItem as RemoteServerNode;
+
+    private void UpdateNodeEditorFieldVisibility(string nodeType)
+    {
+        var isApi = string.Equals(nodeType, "fluxbrake_api", StringComparison.OrdinalIgnoreCase);
+        LblNodeUser.Visibility = isApi ? Visibility.Collapsed : Visibility.Visible;
+        TxtMacUser.Visibility = isApi ? Visibility.Collapsed : Visibility.Visible;
+        LblNodeKey.Visibility = isApi ? Visibility.Collapsed : Visibility.Visible;
+        TxtMacKey.Visibility = isApi ? Visibility.Collapsed : Visibility.Visible;
+        LblNodeToken.Visibility = isApi ? Visibility.Visible : Visibility.Collapsed;
+        TxtNodeApiToken.Visibility = isApi ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void LoadSelectedNodeToEditor(RemoteServerNode? node)
+    {
+        _isLoadingNodeUi = true;
+        try
+        {
+            if (node is null)
+            {
+                TxtNodeName.Text = string.Empty;
+                CmbNodeType.SelectedValue = "mac_ssh";
+                ChkNodeEnabled.IsChecked = false;
+                TxtMacHost.Text = string.Empty;
+                TxtMacPort.Text = "22";
+                TxtMacUser.Text = string.Empty;
+                TxtMacKey.Text = string.Empty;
+                TxtNodeApiToken.Text = string.Empty;
+                TxtMacWinSrc.Text = string.Empty;
+                TxtMacSrc.Text = string.Empty;
+                TxtMacWinOut.Text = string.Empty;
+                TxtMacOut.Text = string.Empty;
+                CmbMacTool.SelectedValue = "HandBrakeCLI";
+                TxtMacToolPath.Text = string.Empty;
+                CmbMacEncoder.SelectedValue = "vt_h265_10bit";
+                CmbMacPreset.SelectedValue = "quality";
+                SldMacQuality.Value = 60;
+                LblMacQuality.Text = "60";
+                CmbMacPriority.SelectedValue = "normal";
+                CmbMacConcurrency.SelectedValue = "1";
+                ChkMacLocalCache.IsChecked = true;
+                ChkMacHwDecode.IsChecked = true;
+                TxtMacExtraArgs.Text = string.Empty;
+                UpdateNodeEditorFieldVisibility("mac_ssh");
+                return;
+            }
+
+            TxtNodeName.Text = node.Name;
+            CmbNodeType.SelectedValue = node.NodeType;
+            ChkNodeEnabled.IsChecked = node.Enabled;
+            TxtMacHost.Text = node.Host;
+            TxtMacPort.Text = node.Port.ToString();
+            TxtMacUser.Text = node.Username;
+            TxtMacKey.Text = node.IdentityFile;
+            TxtNodeApiToken.Text = node.ApiToken;
+            TxtMacWinSrc.Text = node.WindowsSourcePrefix;
+            TxtMacSrc.Text = node.RemoteSourcePrefix;
+            TxtMacWinOut.Text = node.WindowsOutputPrefix;
+            TxtMacOut.Text = node.RemoteOutputPrefix;
+            CmbMacTool.SelectedValue = node.Tool;
+            TxtMacToolPath.Text = node.ToolPath;
+            CmbMacEncoder.SelectedValue = node.VideoEncoder;
+            CmbMacPreset.SelectedValue = node.Preset;
+            SldMacQuality.Value = Math.Clamp(node.Quality, 14, 85);
+            LblMacQuality.Text = node.Quality.ToString();
+            CmbMacPriority.SelectedValue = node.ProcessPriority;
+            CmbMacConcurrency.SelectedValue = node.Concurrency.ToString();
+            ChkMacLocalCache.IsChecked = node.UseLocalCache;
+            ChkMacHwDecode.IsChecked = node.EnableHardwareDecode;
+            TxtMacExtraArgs.Text = node.ExtraArgs;
+            UpdateNodeEditorFieldVisibility(node.NodeType);
+        }
+        finally
+        {
+            _isLoadingNodeUi = false;
+        }
+    }
+
+    private void SaveEditorToSelectedNode()
+    {
+        if (_isLoadingNodeUi) return;
+        var node = SelectedNode;
+        if (node is null) return;
+
+        node.Name = string.IsNullOrWhiteSpace(TxtNodeName.Text) ? "Remote Node" : TxtNodeName.Text.Trim();
+        if (CmbNodeType.SelectedValue is string nt) node.NodeType = nt;
+        node.Enabled = ChkNodeEnabled.IsChecked == true;
+        node.Host = TxtMacHost.Text.Trim();
+        if (int.TryParse(TxtMacPort.Text.Trim(), out var port)) node.Port = port;
+        node.Username = TxtMacUser.Text.Trim();
+        node.IdentityFile = TxtMacKey.Text.Trim();
+        node.ApiToken = TxtNodeApiToken.Text.Trim();
+        node.WindowsSourcePrefix = TxtMacWinSrc.Text.Trim();
+        node.RemoteSourcePrefix = TxtMacSrc.Text.Trim();
+        node.WindowsOutputPrefix = TxtMacWinOut.Text.Trim();
+        node.RemoteOutputPrefix = TxtMacOut.Text.Trim();
+        if (CmbMacTool.SelectedValue is string mTool) node.Tool = mTool;
+        node.ToolPath = TxtMacToolPath.Text.Trim();
+        if (CmbMacEncoder.SelectedValue is string mEnc) node.VideoEncoder = mEnc;
+        if (CmbMacPreset.SelectedValue is string mPre) node.Preset = mPre;
+        node.Quality = (int)Math.Round(SldMacQuality.Value);
+        if (CmbMacPriority.SelectedValue is string mPri) node.ProcessPriority = mPri;
+        if (CmbMacConcurrency.SelectedValue is string mConcStr && int.TryParse(mConcStr, out var mConc))
+            node.Concurrency = Math.Clamp(mConc, 1, 4);
+        node.UseLocalCache = ChkMacLocalCache.IsChecked == true;
+        node.EnableHardwareDecode = ChkMacHwDecode.IsChecked == true;
+        node.ExtraArgs = TxtMacExtraArgs.Text.Trim();
+        node.Normalize();
+        LstRemoteNodes.Items.Refresh();
+    }
+
+    private void NodeEditor_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingUi || _isLoadingNodeUi) return;
+        if (SelectedNode is null)
+        {
+            var created = RemoteServerNode.CreatePreset(CmbNodeType.SelectedValue as string ?? "mac_ssh");
+            _remoteNodes.Add(created);
+            LstRemoteNodes.SelectedItem = created;
+        }
+        SaveUiToConfig();
+    }
+
+    private void CmbNodeType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingUi || _isLoadingNodeUi) return;
+        var kind = CmbNodeType.SelectedValue as string ?? "mac_ssh";
+        UpdateNodeEditorFieldVisibility(kind);
+        if (kind == "fluxbrake_api" && TxtMacPort.Text.Trim() == "22")
+            TxtMacPort.Text = "19821";
+        else if (kind != "fluxbrake_api" && TxtMacPort.Text.Trim() == "19821")
+            TxtMacPort.Text = "22";
+        NodeEditor_Changed(sender, e);
+    }
+
+    private void LstRemoteNodes_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+        LoadSelectedNodeToEditor(SelectedNode);
+    }
+
+    private void NodeListEnabled_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+        if (SelectedNode is not null)
+        {
+            _isLoadingNodeUi = true;
+            ChkNodeEnabled.IsChecked = SelectedNode.Enabled;
+            _isLoadingNodeUi = false;
+        }
+        SaveUiToConfig();
+    }
+
+    private void AddNodeByPreset(string kind)
+    {
+        var node = RemoteServerNode.CreatePreset(kind);
+        node.Name = $"{node.Name} {_remoteNodes.Count + 1}";
+        _remoteNodes.Add(node);
+        LstRemoteNodes.SelectedItem = node;
+        LoadSelectedNodeToEditor(node);
+        SaveUiToConfig();
+    }
+
+    private void BtnAddMacNode_Click(object sender, RoutedEventArgs e) => AddNodeByPreset("mac_ssh");
+    private void BtnAddLinuxNode_Click(object sender, RoutedEventArgs e) => AddNodeByPreset("linux_ssh");
+    private void BtnAddApiNode_Click(object sender, RoutedEventArgs e) => AddNodeByPreset("fluxbrake_api");
+
+    private void BtnDeleteNode_Click(object sender, RoutedEventArgs e)
+    {
+        var node = SelectedNode;
+        if (node is null) return;
+        _remoteNodes.Remove(node);
+        if (_remoteNodes.Count > 0)
+        {
+            LstRemoteNodes.SelectedIndex = 0;
+            LoadSelectedNodeToEditor(_remoteNodes[0]);
+        }
+        else
+        {
+            LoadSelectedNodeToEditor(null);
+        }
+        SaveUiToConfig();
+    }
+
+    private async void BtnTestAllNodes_Click(object sender, RoutedEventArgs e)
+    {
+        SaveUiToConfig();
+        var targets = _remoteNodes.Where(n => n.Enabled).ToList();
+        if (targets.Count == 0)
+        {
+            TxtMacTestResult.Text = LocalizationManager.T("LocAlertNodesNotReady");
+            return;
+        }
+        BtnTestAllNodes.IsEnabled = false;
+        BtnTestMac.IsEnabled = false;
+        TxtMacTestResult.Text = LocalizationManager.T("LocMacTesting");
+        try
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var node in targets)
+            {
+                var res = await RemoteNodeEngine.TestConnectionAsync(node);
+                sb.AppendLine($"=== {node.Name} ({node.NodeType}) ===");
+                sb.AppendLine(res);
+                sb.AppendLine();
+            }
+            TxtMacTestResult.Text = sb.ToString().TrimEnd();
+        }
+        finally
+        {
+            BtnTestAllNodes.IsEnabled = true;
+            BtnTestMac.IsEnabled = true;
+        }
+    }
+
     private async void BtnTestMac_Click(object sender, RoutedEventArgs e)
     {
         SaveUiToConfig();
@@ -1821,7 +2370,8 @@ public partial class MainWindow : Window
         TxtMacTestResult.Text = LocalizationManager.T("LocMacTesting");
         try
         {
-            TxtMacTestResult.Text = await MacRemoteEngine.TestConnectionAsync(_config.MacRemote);
+            var target = SelectedNode ?? RemoteServerNode.FromMacRemoteConfig(_config.MacRemote);
+            TxtMacTestResult.Text = await RemoteNodeEngine.TestConnectionAsync(target);
         }
         finally
         {
@@ -1871,6 +2421,8 @@ public partial class MainWindow : Window
         }
 
         _consoleTimer.Stop();
+        _monitorServer?.Dispose();
+        _monitorServer = null;
         _pauseCtrl?.ReleaseForCancel();
         _cts?.Cancel();
         SaveUiToConfig();

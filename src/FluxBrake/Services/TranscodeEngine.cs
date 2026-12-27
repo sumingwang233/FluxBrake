@@ -354,6 +354,7 @@ public static partial class TranscodeEngine
 
         var startSw = !cfg.UseHardwareDecode || (!string.IsNullOrWhiteSpace(item.VideoCodec) && SwOnlyDecodeCodecs.Contains(item.VideoCodec));
         var usedCopyAudio = item.AudioCount > 0 && cfg.CopyAacAudio && item.AllAudioAac;
+        item.AssignedNode = LocalizationManager.T("LocExecLocal");
         item.ErrorMessage = string.Empty;
         item.SpeedInfo = string.Empty;
         item.ProgressPercent = 0;

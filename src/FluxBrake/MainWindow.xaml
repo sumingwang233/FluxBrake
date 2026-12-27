@@ -394,10 +394,23 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="OverallStatusText" Text="{DynamicResource LocOverallReady}"
-                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                        <TextBlock Grid.Column="1" x:Name="OverallProgressText" Text="0 / 0"
+                        <TextBlock Grid.Column="0" x:Name="OverallStatusText" Text="{DynamicResource LocOverallReady}"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+                        <Border Grid.Column="1" x:Name="OverallSizeSummaryBorder" Visibility="Collapsed"
+                                CornerRadius="8" Padding="9,2.5" Margin="0,0,10,0" VerticalAlignment="Center"
+                                Background="#1A10B981" BorderBrush="#4010B981" BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="OverallSizeSummaryText" FontSize="11.5"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <Border x:Name="OverallSizeDeltaPill" CornerRadius="5" Padding="6,1" Background="#2B10B981" VerticalAlignment="Center">
+                                    <TextBlock x:Name="OverallSizeDeltaText" FontSize="11" FontWeight="SemiBold" Foreground="#059669"/>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Grid.Column="2" x:Name="OverallProgressText" Text="0 / 0"
                                    Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
                     </Grid>
                     <ProgressBar x:Name="OverallProgressBar" Height="10" Maximum="100" Value="0" Margin="0,0,0,8"/>
@@ -646,6 +659,36 @@
                                         <Button Grid.Column="4" Content="{DynamicResource LocBtnReset}" Click="BtnResetErrorLogDir_Click" Margin="6,0,0,0" Padding="10,4"/>
                                     </Grid>
                                     <TextBlock Text="{DynamicResource LocPrivacyNote}" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource CardBorder}">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource LocCardMonitorApiTitle}" Style="{StaticResource SubHeader}"/>
+                                    <CheckBox x:Name="ChkEnableMonitorApi" Content="{DynamicResource LocChkMonitorApi}"
+                                              Click="MonitorApiConfig_Changed" Margin="0,0,0,8"/>
+                                    <Grid Margin="0,2,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="105"/>
+                                            <ColumnDefinition Width="110"/>
+                                            <ColumnDefinition Width="22"/>
+                                            <ColumnDefinition Width="85"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{DynamicResource LocLblMonitorPort}" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBox Grid.Column="1" x:Name="TxtMonitorApiPort" TextChanged="MonitorApiConfig_Changed"/>
+                                        <TextBlock Grid.Column="3" Text="{DynamicResource LocLblMonitorToken}" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBox Grid.Column="4" x:Name="TxtMonitorApiToken" TextChanged="MonitorApiConfig_Changed"/>
+                                    </Grid>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                                            <Button Content="{DynamicResource LocBtnCopyMonitorUrl}" Click="BtnCopyMonitorUrl_Click" Padding="10,4" Margin="0,0,6,0"/>
+                                            <Button Content="{DynamicResource LocBtnOpenMonitorWeb}" Click="BtnOpenMonitorWeb_Click" Padding="10,4"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="TxtMonitorApiUrls" Text="-" FontFamily="Consolas" FontSize="12"
+                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{DynamicResource LocHintMonitorApi}" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -947,6 +990,15 @@
                                     </StackPanel>
                                     <CheckBox x:Name="ChkTempWrite" Content="{DynamicResource LocChkTempWrite}" Click="ConfigControl_Changed"/>
                                     <CheckBox x:Name="ChkDeleteSource" Content="{DynamicResource LocChkDeleteSource}" Click="ConfigControl_Changed" Margin="0,6,0,0"/>
+                                    <Separator Margin="0,12,0,10"/>
+                                    <CheckBox x:Name="ChkDiskSpaceGuard" Content="{DynamicResource LocChkDiskGuard}" Click="ConfigControl_Changed" Margin="0,0,0,6"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="22,0,0,4">
+                                        <TextBlock Text="{DynamicResource LocLblMinFreeDisk}" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBox x:Name="TxtMinFreeDiskGb" Width="68" TextChanged="ConfigControl_Changed" TextAlignment="Right"/>
+                                        <TextBlock Text="GB" VerticalAlignment="Center" Margin="6,0,14,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock x:Name="TxtDiskFreeLive" Text="" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock Text="{DynamicResource LocHintDiskGuard}" Style="{StaticResource MutedText}" Margin="22,2,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -990,9 +1042,52 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- Section 6: Remote Mac (Apple Silicon) -->
+                        <!-- Section 6: Remote Node Cluster -->
                         <StackPanel x:Name="SettingsPanelMac" Visibility="Collapsed"><StackPanel.RenderTransform><TranslateTransform Y="0"/></StackPanel.RenderTransform>
                             <TextBlock Text="{DynamicResource LocSecMacTitle}" Style="{StaticResource SectionTitle}"/>
+
+                            <Border Style="{StaticResource CardBorder}">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button Content="{DynamicResource LocBtnAddMacNode}" Click="BtnAddMacNode_Click" Padding="9,4" Margin="0,0,6,0"/>
+                                            <Button Content="{DynamicResource LocBtnAddLinuxNode}" Click="BtnAddLinuxNode_Click" Padding="9,4" Margin="0,0,6,0"/>
+                                            <Button Content="{DynamicResource LocBtnAddApiNode}" Click="BtnAddApiNode_Click" Padding="9,4" Margin="0,0,6,0"/>
+                                            <Button Content="{DynamicResource LocBtnDeleteNode}" Click="BtnDeleteNode_Click" Padding="9,4"/>
+                                        </StackPanel>
+                                        <TextBlock Text="{DynamicResource LocCardNodeList}" Style="{StaticResource SubHeader}" Margin="0" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <Border Background="{DynamicResource BgInputBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"
+                                            BorderThickness="1" CornerRadius="8" MaxHeight="170">
+                                        <ListBox x:Name="LstRemoteNodes" Background="Transparent" BorderThickness="0" Padding="4"
+                                                 SelectionChanged="LstRemoteNodes_SelectionChanged">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel Margin="4,3">
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Concurrency, StringFormat=×{0}}"
+                                                                   FontFamily="Consolas" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                                                   VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                        <Border DockPanel.Dock="Right" CornerRadius="5" Padding="6,1" Margin="8,0,0,0"
+                                                                Background="#220EA5E9" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding NodeType}" FontSize="10.5" Foreground="#38BDF8"/>
+                                                        </Border>
+                                                        <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                  Click="NodeListEnabled_Click" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                        <TextBlock Text="{Binding Host}" FontFamily="Consolas" FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </Border>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <Button x:Name="BtnTestAllNodes" Content="{DynamicResource LocBtnTestAllNodes}"
+                                                Click="BtnTestAllNodes_Click" Padding="11,4" Margin="0,0,8,0"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
 
                             <Border Style="{StaticResource CardBorder}">
                                 <StackPanel>
@@ -1008,22 +1103,40 @@
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
 
-                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource LocLblMacHost}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="0" Grid.Column="1" x:Name="TxtMacHost" TextChanged="ConfigControl_Changed" Margin="0,5"
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource LocLblNodeName}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBox Grid.Row="0" Grid.Column="1" x:Name="TxtNodeName" TextChanged="NodeEditor_Changed" Margin="0,5"/>
+
+                                        <TextBlock Grid.Row="0" Grid.Column="3" Text="{DynamicResource LocLblNodeType}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <ComboBox Grid.Row="0" Grid.Column="4" x:Name="CmbNodeType" SelectedValuePath="Tag" SelectionChanged="CmbNodeType_SelectionChanged" Margin="0,5">
+                                            <ComboBoxItem Content="{DynamicResource LocNodeTypeMac}" Tag="mac_ssh"/>
+                                            <ComboBoxItem Content="{DynamicResource LocNodeTypeLinux}" Tag="linux_ssh"/>
+                                            <ComboBoxItem Content="{DynamicResource LocNodeTypeApi}" Tag="fluxbrake_api"/>
+                                        </ComboBox>
+
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource LocLblNodeHost}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBox Grid.Row="1" Grid.Column="1" x:Name="TxtMacHost" TextChanged="NodeEditor_Changed" Margin="0,5"
                                                  ToolTip="{DynamicResource LocTipMacHost}"/>
 
-                                        <TextBlock Grid.Row="0" Grid.Column="3" Text="{DynamicResource LocLblMacPort}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="0" Grid.Column="4" x:Name="TxtMacPort" TextChanged="ConfigControl_Changed" Margin="0,5"/>
+                                        <TextBlock Grid.Row="1" Grid.Column="3" Text="{DynamicResource LocLblNodePort}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBox Grid.Row="1" Grid.Column="4" x:Name="TxtMacPort" TextChanged="NodeEditor_Changed" Margin="0,5"/>
 
-                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource LocLblMacUser}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="1" Grid.Column="1" x:Name="TxtMacUser" TextChanged="ConfigControl_Changed" Margin="0,5"
+                                        <TextBlock Grid.Row="2" Grid.Column="0" x:Name="LblNodeUser" Text="{DynamicResource LocLblMacUser}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBox Grid.Row="2" Grid.Column="1" x:Name="TxtMacUser" TextChanged="NodeEditor_Changed" Margin="0,5"
                                                  ToolTip="{DynamicResource LocTipMacUser}"/>
 
-                                        <TextBlock Grid.Row="1" Grid.Column="3" Text="{DynamicResource LocLblMacKey}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="1" Grid.Column="4" x:Name="TxtMacKey" TextChanged="ConfigControl_Changed" Margin="0,5"
+                                        <TextBlock Grid.Row="2" Grid.Column="3" x:Name="LblNodeKey" Text="{DynamicResource LocLblMacKey}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBox Grid.Row="2" Grid.Column="4" x:Name="TxtMacKey" TextChanged="NodeEditor_Changed" Margin="0,5"
                                                  ToolTip="{DynamicResource LocTipMacKey}"/>
+
+                                        <TextBlock Grid.Row="3" Grid.Column="0" x:Name="LblNodeToken" Text="{DynamicResource LocLblNodeToken}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}" Visibility="Collapsed"/>
+                                        <TextBox Grid.Row="3" Grid.Column="1" x:Name="TxtNodeApiToken" TextChanged="NodeEditor_Changed" Margin="0,5" Visibility="Collapsed"/>
+
+                                        <CheckBox Grid.Row="3" Grid.Column="3" Grid.ColumnSpan="2" x:Name="ChkNodeEnabled" Content="{DynamicResource LocChkNodeEnabled}"
+                                                  Click="NodeEditor_Changed" VerticalAlignment="Center" Margin="0,5"/>
                                     </Grid>
 
                                     <WrapPanel Margin="0,10,0,6">
@@ -1058,19 +1171,19 @@
                                         </Grid.RowDefinitions>
 
                                         <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource LocLblWinSrc}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="0" Grid.Column="1" x:Name="TxtMacWinSrc" TextChanged="ConfigControl_Changed" Margin="0,5"
+                                        <TextBox Grid.Row="0" Grid.Column="1" x:Name="TxtMacWinSrc" TextChanged="NodeEditor_Changed" Margin="0,5"
                                                  ToolTip="D:\;E:\"/>
                                         <TextBlock Grid.Row="0" Grid.Column="2" Text="→" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
                                         <TextBlock Grid.Row="0" Grid.Column="3" Text="{DynamicResource LocLblMacSrc}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="0" Grid.Column="4" x:Name="TxtMacSrc" TextChanged="ConfigControl_Changed" Margin="0,5"
+                                        <TextBox Grid.Row="0" Grid.Column="4" x:Name="TxtMacSrc" TextChanged="NodeEditor_Changed" Margin="0,5"
                                                  ToolTip="/Volumes/D;/Volumes/E"/>
 
                                         <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource LocLblWinOut}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="1" Grid.Column="1" x:Name="TxtMacWinOut" TextChanged="ConfigControl_Changed" Margin="0,5"
+                                        <TextBox Grid.Row="1" Grid.Column="1" x:Name="TxtMacWinOut" TextChanged="NodeEditor_Changed" Margin="0,5"
                                                  ToolTip="D:\Out;E:\Out"/>
                                         <TextBlock Grid.Row="1" Grid.Column="2" Text="→" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
                                         <TextBlock Grid.Row="1" Grid.Column="3" Text="{DynamicResource LocLblMacOut}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="1" Grid.Column="4" x:Name="TxtMacOut" TextChanged="ConfigControl_Changed" Margin="0,5"
+                                        <TextBox Grid.Row="1" Grid.Column="4" x:Name="TxtMacOut" TextChanged="NodeEditor_Changed" Margin="0,5"
                                                  ToolTip="/Volumes/D/Out;/Volumes/E/Out"/>
                                     </Grid>
                                 </StackPanel>
@@ -1096,24 +1209,30 @@
                                         </Grid.RowDefinitions>
 
                                         <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource LocLblMacTool}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CmbMacTool" SelectedValuePath="Tag" SelectionChanged="ConfigControl_Changed" Margin="0,5">
+                                        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CmbMacTool" SelectedValuePath="Tag" SelectionChanged="NodeEditor_Changed" Margin="0,5">
                                             <ComboBoxItem Content="HandBrakeCLI" Tag="HandBrakeCLI"/>
                                             <ComboBoxItem Content="ffmpeg" Tag="ffmpeg"/>
                                         </ComboBox>
 
                                         <TextBlock Grid.Row="0" Grid.Column="3" Text="{DynamicResource LocLblMacToolPath}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="0" Grid.Column="4" x:Name="TxtMacToolPath" TextChanged="ConfigControl_Changed" Margin="0,5"
+                                        <TextBox Grid.Row="0" Grid.Column="4" x:Name="TxtMacToolPath" TextChanged="NodeEditor_Changed" Margin="0,5"
                                                  ToolTip="{DynamicResource LocTipMacToolPath}"/>
 
                                         <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource LocLblMacEncoder}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <ComboBox Grid.Row="1" Grid.Column="1" x:Name="CmbMacEncoder" SelectedValuePath="Tag" SelectionChanged="ConfigControl_Changed" Margin="0,5">
+                                        <ComboBox Grid.Row="1" Grid.Column="1" x:Name="CmbMacEncoder" SelectedValuePath="Tag" SelectionChanged="NodeEditor_Changed" Margin="0,5">
                                             <ComboBoxItem Content="{DynamicResource LocMacEnc10}" Tag="vt_h265_10bit"/>
                                             <ComboBoxItem Content="{DynamicResource LocMacEnc8}" Tag="vt_h265"/>
                                             <ComboBoxItem Content="{DynamicResource LocMacEnc264}" Tag="vt_h264"/>
+                                            <ComboBoxItem Content="{DynamicResource LocNodeEncAuto}" Tag="auto"/>
+                                            <ComboBoxItem Content="{DynamicResource LocNodeEncVaapi}" Tag="vaapi_hevc"/>
+                                            <ComboBoxItem Content="{DynamicResource LocNodeEncQsv}" Tag="qsv_hevc"/>
+                                            <ComboBoxItem Content="{DynamicResource LocNodeEncNvenc}" Tag="nvenc_hevc"/>
+                                            <ComboBoxItem Content="{DynamicResource LocNodeEncX265}" Tag="libx265"/>
+                                            <ComboBoxItem Content="{DynamicResource LocNodeEncX264}" Tag="libx264"/>
                                         </ComboBox>
 
                                         <TextBlock Grid.Row="1" Grid.Column="3" Text="{DynamicResource LocLblMacPreset}" VerticalAlignment="Center" Margin="0,5" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <ComboBox Grid.Row="1" Grid.Column="4" x:Name="CmbMacPreset" SelectedValuePath="Tag" SelectionChanged="ConfigControl_Changed" Margin="0,5">
+                                        <ComboBox Grid.Row="1" Grid.Column="4" x:Name="CmbMacPreset" SelectedValuePath="Tag" SelectionChanged="NodeEditor_Changed" Margin="0,5">
                                             <ComboBoxItem Content="{DynamicResource LocMacPreQuality}" Tag="quality"/>
                                             <ComboBoxItem Content="{DynamicResource LocMacPreSpeed}" Tag="speed"/>
                                         </ComboBox>
@@ -1121,32 +1240,33 @@
                                         <TextBlock Grid.Row="2" Grid.Column="0" Text="{DynamicResource LocLblMacQuality}" VerticalAlignment="Center" Margin="0,6" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                         <DockPanel Grid.Row="2" Grid.Column="1" Margin="0,6" VerticalAlignment="Center">
                                             <TextBlock DockPanel.Dock="Right" x:Name="LblMacQuality" Text="60" Width="32" TextAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                            <Slider x:Name="SldMacQuality" Minimum="35" Maximum="85" TickFrequency="1" IsSnapToTickEnabled="True"
+                                            <Slider x:Name="SldMacQuality" Minimum="14" Maximum="85" TickFrequency="1" IsSnapToTickEnabled="True"
                                                     ValueChanged="SldMacQuality_ValueChanged" VerticalAlignment="Center"/>
                                         </DockPanel>
 
                                         <TextBlock Grid.Row="2" Grid.Column="3" Text="{DynamicResource LocLblMacExtra}" VerticalAlignment="Center" Margin="0,6" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBox Grid.Row="2" Grid.Column="4" x:Name="TxtMacExtraArgs" TextChanged="ConfigControl_Changed" Margin="0,6"/>
+                                        <TextBox Grid.Row="2" Grid.Column="4" x:Name="TxtMacExtraArgs" TextChanged="NodeEditor_Changed" Margin="0,6"/>
 
                                         <TextBlock Grid.Row="3" Grid.Column="0" Text="{DynamicResource LocLblMacPriority}" VerticalAlignment="Center" Margin="0,6" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <ComboBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="4" x:Name="CmbMacPriority" SelectedValuePath="Tag" SelectionChanged="ConfigControl_Changed" Margin="0,6">
+                                        <ComboBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="4" x:Name="CmbMacPriority" SelectedValuePath="Tag" SelectionChanged="NodeEditor_Changed" Margin="0,6">
                                             <ComboBoxItem Content="{DynamicResource LocMacPriBg}" Tag="background"/>
                                             <ComboBoxItem Content="{DynamicResource LocMacPriLow}" Tag="low"/>
                                             <ComboBoxItem Content="{DynamicResource LocMacPriNormal}" Tag="normal"/>
                                             <ComboBoxItem Content="{DynamicResource LocMacPriHigh}" Tag="high"/>
                                         </ComboBox>
 
-                                        <TextBlock Grid.Row="4" Grid.Column="0" Text="{DynamicResource LocLblMacConcurrency}" VerticalAlignment="Center" Margin="0,6" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <ComboBox Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="4" x:Name="CmbMacConcurrency" SelectedValuePath="Tag" SelectionChanged="ConfigControl_Changed" Margin="0,6">
-                                            <ComboBoxItem Content="{DynamicResource LocMacConc1}" Tag="1"/>
-                                            <ComboBoxItem Content="{DynamicResource LocMacConc2}" Tag="2"/>
-                                            <ComboBoxItem Content="{DynamicResource LocMacConc3}" Tag="3"/>
+                                        <TextBlock Grid.Row="4" Grid.Column="0" Text="{DynamicResource LocLblNodeConcurrency}" VerticalAlignment="Center" Margin="0,6" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <ComboBox Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="4" x:Name="CmbMacConcurrency" SelectedValuePath="Tag" SelectionChanged="NodeEditor_Changed" Margin="0,6">
+                                            <ComboBoxItem Content="{DynamicResource LocConc1}" Tag="1"/>
+                                            <ComboBoxItem Content="{DynamicResource LocConc2}" Tag="2"/>
+                                            <ComboBoxItem Content="{DynamicResource LocConc3}" Tag="3"/>
+                                            <ComboBoxItem Content="{DynamicResource LocConc4}" Tag="4"/>
                                         </ComboBox>
                                     </Grid>
                                     <CheckBox x:Name="ChkMacLocalCache" Content="{DynamicResource LocChkMacLocalCache}"
-                                              Click="ConfigControl_Changed" Margin="0,10,0,4"/>
+                                              Click="NodeEditor_Changed" Margin="0,10,0,4"/>
                                     <CheckBox x:Name="ChkMacHwDecode" Content="{DynamicResource LocChkMacHwDecode}"
-                                              Click="ConfigControl_Changed" Margin="0,2,0,4"/>
+                                              Click="NodeEditor_Changed" Margin="0,2,0,4"/>
                                     <TextBlock Text="{DynamicResource LocNoteMacScale}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Border>

@@ -679,6 +679,135 @@ public partial class App : Application
         LocalizationManager.ApplyLanguage("zh-CN");
         Console.WriteLine("[TEST] Settings parenthesis audit (zh-CN & en-US) OK");
 
+        // Test PathNamingService.CalculateTotalSizeSummary
+        var sumItems = new[]
+        {
+            new QueueItem { SourcePath = @"D:\v\s1.mp4", State = QueueItemState.Completed, InputBytes = 1000, OutputBytes = 400 },
+            new QueueItem { SourcePath = @"D:\v\s2.mp4", State = QueueItemState.Completed, InputBytes = 1000, OutputBytes = 600 },
+            new QueueItem { SourcePath = @"D:\v\s3.mp4", State = QueueItemState.Waiting, InputBytes = 5000, OutputBytes = 0 }
+        };
+        var sumRes = PathNamingService.CalculateTotalSizeSummary(sumItems);
+        if (!sumRes.HasData || sumRes.Count != 2 || sumRes.TotalInputBytes != 2000 || sumRes.TotalOutputBytes != 1000 || sumRes.SavedBytes != 1000 || !sumRes.IsSmaller || Math.Abs(sumRes.PercentDelta + 50.0) > 0.1)
+        {
+            Console.WriteLine($"[FAIL] CalculateTotalSizeSummary shrunk mismatch: count={sumRes.Count} delta={sumRes.PercentDelta}");
+            return 1;
+        }
+        var growRes = PathNamingService.CalculateTotalSizeSummary([new QueueItem { SourcePath = @"D:\v\g.mp4", State = QueueItemState.Completed, InputBytes = 100, OutputBytes = 150 }]);
+        if (!growRes.HasData || growRes.IsSmaller || Math.Abs(growRes.PercentDelta - 50.0) > 0.1)
+        {
+            Console.WriteLine($"[FAIL] CalculateTotalSizeSummary grew mismatch: smaller={growRes.IsSmaller} delta={growRes.PercentDelta}");
+            return 1;
+        }
+        if (PathNamingService.CalculateTotalSizeSummary([]).HasData)
+        {
+            Console.WriteLine("[FAIL] CalculateTotalSizeSummary empty should have HasData=false");
+            return 1;
+        }
+        Console.WriteLine("[TEST] PathNamingService CalculateTotalSizeSummary OK");
+
+        // Test DiskSpaceGuardService & defaults
+        var defGuardCfg = new AppConfig(); defGuardCfg.Normalize();
+        if (!defGuardCfg.EnableDiskSpaceGuard || Math.Abs(defGuardCfg.MinFreeDiskSpaceGb - 2.0) > 0.001)
+        {
+            Console.WriteLine($"[FAIL] DiskSpaceGuard defaults unexpected: enabled={defGuardCfg.EnableDiskSpaceGuard} min={defGuardCfg.MinFreeDiskSpaceGb}");
+            return 1;
+        }
+        var tmpRoot = Path.GetTempPath();
+        var spOk = DiskSpaceGuardService.CheckTargetSpace(tmpRoot, 0.01, enabled: true);
+        var spFail = DiskSpaceGuardService.CheckTargetSpace(tmpRoot, 999999.0, enabled: true);
+        var spOff = DiskSpaceGuardService.CheckTargetSpace(tmpRoot, 999999.0, enabled: false);
+        if (!spOk.Ok || spFail.Ok || !spOff.Ok)
+        {
+            Console.WriteLine($"[FAIL] DiskSpaceGuardService checks failed: ok={spOk.Ok} fail={spFail.Ok} off={spOff.Ok}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] DiskSpaceGuardService OK");
+
+        // Test RemoteNodeEngine validation, fnOS smart URL resolution & auto VAAPI command
+        var apiNode = RemoteServerNode.CreatePreset("fluxbrake_api", "Test NAS");
+        apiNode.Host = "http://nas.local:5666";
+        apiNode.Normalize();
+        var (apiValid, apiErr) = RemoteNodeEngine.ValidateNode(apiNode);
+        var apiBase = RemoteNodeEngine.BuildApiBaseUrl(apiNode);
+        var apiWorker = RemoteNodeEngine.ResolveWorkerApiBaseUrl(apiNode);
+        if (!apiValid || !apiBase.Contains("5666") || !apiWorker.EndsWith(":19821", StringComparison.Ordinal))
+        {
+            Console.WriteLine($"[FAIL] RemoteNodeEngine API node mismatch: valid={apiValid} err={apiErr} base={apiBase} worker={apiWorker}");
+            return 1;
+        }
+        var linuxNode = RemoteServerNode.CreatePreset("linux_ssh", "Test Linux");
+        linuxNode.Host = "linux.local";
+        linuxNode.Username = "nas";
+        linuxNode.WindowsSourcePrefix = @"D:\V";
+        linuxNode.RemoteSourcePrefix = "/mnt/v";
+        linuxNode.WindowsOutputPrefix = @"D:\O";
+        linuxNode.RemoteOutputPrefix = "/mnt/o";
+        var linuxCmd = RemoteNodeEngine.BuildLinuxEncodeCommand(item, cfg, linuxNode, "/mnt/v/a.mp4", "/mnt/o/a.tmp.mp4", "/mnt/o/a.mp4", "/mnt/o", "lnx1");
+        if (!linuxCmd.Contains("hevc_vaapi") || !linuxCmd.Contains("libx265") || !linuxCmd.Contains("/dev/dri/renderD128"))
+        {
+            Console.WriteLine($"[FAIL] RemoteNodeEngine auto Linux cmd missing VAAPI/fallback: {linuxCmd}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] RemoteNodeEngine validation, fnOS URL & auto VAAPI cmd OK");
+
+        // Test MultiNodeScheduler (largest local, smallest remote, failover ReturnToShared / ReturnToLocalOnly)
+        var ms1 = new QueueItem { SourcePath = @"D:\v\ms1.mp4", QueueOrder = 1, InputBytes = 100 };
+        var ms2 = new QueueItem { SourcePath = @"D:\v\ms2.mp4", QueueOrder = 2, InputBytes = 200 };
+        var ms3 = new QueueItem { SourcePath = @"D:\v\ms3.mp4", QueueOrder = 3, InputBytes = 900 };
+        var msched = new MultiNodeScheduler([ms1, ms2, ms3]);
+        if (!msched.TryTakeForLocal(out var ml1) || !ReferenceEquals(ml1, ms3) ||
+            !msched.TryTakeForRemote(_ => true, out var mr1) || !ReferenceEquals(mr1, ms1))
+        {
+            Console.WriteLine("[FAIL] MultiNodeScheduler dispatch order mismatch");
+            return 1;
+        }
+        msched.ReturnToShared(mr1!);
+        if (!msched.TryTakeForRemote(_ => true, out var mr2) || !ReferenceEquals(mr2, ms1))
+        {
+            Console.WriteLine("[FAIL] MultiNodeScheduler ReturnToShared failover mismatch");
+            return 1;
+        }
+        msched.ReturnToLocalOnly(ms2);
+        Console.WriteLine("[TEST] MultiNodeScheduler dispatch & failover OK");
+
+        // Test MonitorApiServer HTTP loopback lifecycle & auth
+        var pauseCalled = false;
+        using (var mSrv = new MonitorApiServer(
+            () => new MonitorApiSnapshot { StatusText = "OK", Total = 1, GpuBanner = "RTX" },
+            () => [new MonitorQueueDto { Id = "q1", FileName = "demo.mp4", State = "Waiting" }],
+            tail => ["log-line-1"],
+            (act, _) => { if (act == "pause") { pauseCalled = true; return true; } return false; },
+            token: "secret-test-tok",
+            loopbackOnly: true))
+        {
+            if (!mSrv.Start(0, out var mErr))
+            {
+                Console.WriteLine($"[FAIL] MonitorApiServer start failed: {mErr}");
+                return 1;
+            }
+            using var http = new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { UseProxy = false });
+            var baseU = $"http://127.0.0.1:{mSrv.Port}";
+            var hResp = http.GetAsync($"{baseU}/api/v1/health").GetAwaiter().GetResult();
+            var unauthResp = http.GetAsync($"{baseU}/api/v1/status").GetAwaiter().GetResult();
+            using var authReq = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"{baseU}/api/v1/status");
+            authReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "secret-test-tok");
+            var authResp = http.SendAsync(authReq).GetAwaiter().GetResult();
+            using var pReq = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, $"{baseU}/api/v1/control/pause");
+            pReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "secret-test-tok");
+            var pResp = http.SendAsync(pReq).GetAwaiter().GetResult();
+            using var lReq = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"{baseU}/api/v1/logs?tail=5");
+            lReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "secret-test-tok");
+            var lResp = http.SendAsync(lReq).GetAwaiter().GetResult();
+            if (!hResp.IsSuccessStatusCode || unauthResp.StatusCode != System.Net.HttpStatusCode.Unauthorized ||
+                !authResp.IsSuccessStatusCode || !pResp.IsSuccessStatusCode || !lResp.IsSuccessStatusCode || !pauseCalled)
+            {
+                Console.WriteLine($"[FAIL] MonitorApiServer HTTP checks: h={hResp.StatusCode} unauth={unauthResp.StatusCode} auth={authResp.StatusCode} p={pResp.StatusCode} l={lResp.StatusCode} called={pauseCalled}");
+                return 1;
+            }
+            mSrv.Stop();
+        }
+        Console.WriteLine("[TEST] MonitorApiServer loopback auth & control OK");
+
         Console.WriteLine("[TEST] Priority, language, font & onboarding options OK");
         Console.WriteLine($"[TEST] StorageMode Portable={AppConfig.IsPortableMode} ConfigPath={AppConfig.DefaultConfigPath}");
         return 0;

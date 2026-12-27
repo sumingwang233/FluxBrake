@@ -13,6 +13,17 @@ dist/
 *.msi
 *.zip
 *.7z
+*.fpk
+*.dmg
+*.apk
+*.jks
+*.keystore
+
+# Cross-platform build caches
+macos/.build/
+android/build/
+fnos/.tools/
+fnos/dist/
 
 # Runtime local configs & test sandboxes
 config.json

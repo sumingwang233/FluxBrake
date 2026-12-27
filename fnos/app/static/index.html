@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FluxBrake 转码中心</title>
+  <link rel="stylesheet" href="__PX__/static/app.css">
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="row spread">
+        <div class="row">
+          <span class="title">FluxBrake 转码中心</span>
+          <span class="pill">v__VER__</span>
+          <span id="encBadge" class="pill">检测中...</span>
+        </div>
+        <span id="diskBadge" class="pill ok">磁盘 -</span>
+      </div>
+      <div id="statusText" class="muted" style="margin-top:8px">就绪</div>
+      <div id="sizeSummary" style="margin-top:6px;font-size:12.5px;color:#34d399;display:none"></div>
+      <div class="bar"><i id="overallBar" style="width:0%"></i></div>
+      <div class="row spread">
+        <span id="overallCounts" class="muted">0 / 0</span>
+        <div class="row">
+          <button class="btn ok" onclick="ctl('start')">开始</button>
+          <button class="btn warn" onclick="ctl('pause')">暂停</button>
+          <button class="btn ok" onclick="ctl('resume')">继续</button>
+          <button class="btn err" onclick="ctl('stop')">停止</button>
+          <button class="btn sub" onclick="ctl('retry-failed')">重试失败</button>
+          <button class="btn sub" onclick="ctl('clear-done')">清已完成</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <input id="scanDir" style="flex:1;min-width:220px" placeholder="输入已授权目录路径，如 /vol1/1000/Videos">
+        <button class="btn" onclick="scanFolder()">扫描目录</button>
+        <input id="outDir" style="min-width:200px" placeholder="输出目录（留空则输出到源目录旁）">
+        <input id="minDisk" type="number" step="0.5" min="0.5" style="width:88px" value="2">
+        <span class="muted">GB 阈值</span>
+        <button class="btn sub" onclick="saveCfg()">保存</button>
+      </div>
+      <div id="scanMsg" class="muted" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <div class="title" style="font-size:14px;margin-bottom:6px">任务队列</div>
+      <table>
+        <thead><tr><th>视频</th><th>状态</th><th>进度</th><th>速度</th><th>体积变化</th></tr></thead>
+        <tbody id="queueBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="title" style="font-size:14px">运行日志</div>
+      <pre id="logsBox">等待日志...</pre>
+    </div>
+  </div>
+  <script>window.FB_PX='__PX__';</script>
+  <script src="__PX__/static/app.js"></script>
+</body>
+</html>

@@ -45,8 +45,10 @@ public sealed class QueueItem : INotifyPropertyChanged
         set { if (_isSelected != value) { _isSelected = value; OnPropertyChanged(); } }
     }
 
+    public string Id { get; init; } = Guid.NewGuid().ToString("N")[..10];
     public required string SourcePath { get; init; }
     public long QueueOrder { get; set; }
+    public string AssignedNode { get; set; } = string.Empty;
     public event Action<QueueItem>? StateChanged;
     public string FileName => Path.GetFileName(SourcePath);
     public string SourceDirectory => Path.GetDirectoryName(SourcePath) ?? string.Empty;

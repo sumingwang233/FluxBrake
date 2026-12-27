@@ -1,0 +1,9 @@
+[
+  {
+    "stepTitle": "配置",
+    "items": [
+      {"type": "text", "field": "wizard_port", "label": "节点 API 监听端口（修改后重启应用生效）", "initValue": "19821"},
+      {"type": "text", "field": "wizard_token", "label": "可选 API 访问口令（留空则局域网免密访问）", "initValue": ""}
+    ]
+  }
+]

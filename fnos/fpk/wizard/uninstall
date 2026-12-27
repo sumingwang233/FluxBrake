@@ -1,0 +1,8 @@
+[
+  {
+    "stepTitle": "保留数据",
+    "items": [
+      {"type": "text", "field": "wizard_uninstall_note", "label": "卸载仅移除应用与运行环境，不会删除你的任何源视频或已输出视频。", "initValue": "保留数据"}
+    ]
+  }
+]

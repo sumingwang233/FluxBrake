@@ -19,16 +19,19 @@ public sealed class ProcessPauseController
     private volatile bool _isInstantPaused;
     private int _activeLocalCount;
     private int _activeMacCount;
+    private int _activeApiCount;
     private TaskCompletionSource _resumeTcs = CreateCompletedTcs();
     private readonly HashSet<Process> _localProcs = [];
     private readonly Dictionary<Process, (QueueItem Item, QueueItemState PrevState)> _localItems = [];
     private readonly Dictionary<string, (MacRemoteConfig Mac, QueueItem Item, QueueItemState PrevState)> _macJobs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Func<bool, Task> ToggleAsync, QueueItem Item, QueueItemState PrevState)> _apiJobs = new(StringComparer.Ordinal);
 
     public bool IsInstantPaused => _isInstantPaused;
 
     public int ActiveLocalCount => Volatile.Read(ref _activeLocalCount);
     public int ActiveMacCount => Volatile.Read(ref _activeMacCount);
-    public int ActiveTotalCount => ActiveLocalCount + ActiveMacCount;
+    public int ActiveApiCount => Volatile.Read(ref _activeApiCount);
+    public int ActiveTotalCount => ActiveLocalCount + ActiveMacCount + ActiveApiCount;
 
     public event Action? StateChanged;
 
@@ -111,10 +114,45 @@ public sealed class ProcessPauseController
         StateChanged?.Invoke();
     }
 
+    public void RegisterApiJob(string jobToken, Func<bool, Task> togglePauseAsync, QueueItem item)
+    {
+        bool pauseNow;
+        lock (_lock)
+        {
+            if (!_apiJobs.ContainsKey(jobToken))
+                Interlocked.Increment(ref _activeApiCount);
+            _apiJobs[jobToken] = (togglePauseAsync, item, item.State == QueueItemState.Paused ? QueueItemState.EncodingMac : item.State);
+            pauseNow = _isInstantPaused;
+        }
+
+        if (pauseNow)
+        {
+            item.State = QueueItemState.Paused;
+            _ = Task.Run(() => togglePauseAsync(true));
+        }
+
+        StateChanged?.Invoke();
+    }
+
+    public void UnregisterApiJob(string jobToken)
+    {
+        lock (_lock)
+        {
+            if (_apiJobs.Remove(jobToken))
+            {
+                var next = Interlocked.Decrement(ref _activeApiCount);
+                if (next < 0) Interlocked.Exchange(ref _activeApiCount, 0);
+            }
+        }
+
+        StateChanged?.Invoke();
+    }
+
     public async Task SetInstantPausedAsync(bool pause)
     {
         List<(Process Proc, QueueItem Item, QueueItemState PrevState)> localSnap;
         List<(string Token, MacRemoteConfig Mac, QueueItem Item, QueueItemState PrevState)> macSnap;
+        List<(string Token, Func<bool, Task> ToggleAsync, QueueItem Item, QueueItemState PrevState)> apiSnap;
 
         lock (_lock)
         {
@@ -156,6 +194,18 @@ public sealed class ProcessPauseController
                     return (kv.Key, kv.Value.Mac, kv.Value.Item, prev);
                 })
                 .ToList();
+
+            apiSnap = _apiJobs
+                .Select(kv =>
+                {
+                    var prev = pause && kv.Value.Item.State != QueueItemState.Paused
+                        ? kv.Value.Item.State
+                        : kv.Value.PrevState;
+                    if (pause)
+                        _apiJobs[kv.Key] = (kv.Value.ToggleAsync, kv.Value.Item, prev);
+                    return (kv.Key, kv.Value.ToggleAsync, kv.Value.Item, prev);
+                })
+                .ToList();
         }
 
         foreach (var (proc, item, prevState) in localSnap)
@@ -192,6 +242,22 @@ public sealed class ProcessPauseController
             catch { }
         }
 
+        if (apiSnap.Count > 0)
+        {
+            foreach (var (_, _, item, prevState) in apiSnap)
+            {
+                if (pause && item.State == QueueItemState.EncodingMac)
+                    item.State = QueueItemState.Paused;
+                else if (!pause && item.State == QueueItemState.Paused)
+                    item.State = prevState;
+            }
+            try
+            {
+                await Task.WhenAll(apiSnap.Select(j => j.ToggleAsync(pause)));
+            }
+            catch { }
+        }
+
         StateChanged?.Invoke();
     }
 
@@ -199,6 +265,7 @@ public sealed class ProcessPauseController
     {
         List<Process> localSnap;
         List<(string Token, MacRemoteConfig Mac)> macSnap;
+        List<Func<bool, Task>> apiSnap;
 
         lock (_lock)
         {
@@ -207,6 +274,7 @@ public sealed class ProcessPauseController
             _resumeTcs = CreateCompletedTcs();
             localSnap = _localProcs.ToList();
             macSnap = _macJobs.Select(kv => (kv.Key, kv.Value.Mac)).ToList();
+            apiSnap = _apiJobs.Select(kv => kv.Value.ToggleAsync).ToList();
         }
 
         foreach (var proc in localSnap)
@@ -214,6 +282,9 @@ public sealed class ProcessPauseController
 
         foreach (var (token, mac) in macSnap)
             _ = Task.Run(() => SendMacSignalAsync(mac, token, "CONT"));
+
+        foreach (var toggle in apiSnap)
+            _ = Task.Run(() => toggle(false));
 
         StateChanged?.Invoke();
     }
@@ -223,7 +294,7 @@ public sealed class ProcessPauseController
         var token = Regex.Replace(jobToken ?? string.Empty, @"[^a-zA-Z0-9_-]", "");
         var sig = string.Equals(signal, "STOP", StringComparison.OrdinalIgnoreCase) ? "STOP" : "CONT";
         var pidFile = $"/tmp/fluxbrake_pids/{token}.pid";
-        return $"PF={ShellQuote(pidFile)}; if [ -f \"$PF\" ]; then P=$(cat \"$PF\" 2>/dev/null); if [ -n \"$P\" ]; then US=0; sudo -n true 2>/dev/null && US=1; ps -axo pid=,ppid= | awk -v r=\"$P\" '{{pp[$1]=$2}} END{{q[1]=r;h=1;t=1;while(h<=t){{x=q[h++];print x;for(i in pp)if(pp[i]==x)q[++t]=i}}}}' | while read -r X; do [ -n \"$X\" ] || continue; if [ \"$US\" = 1 ]; then sudo -n kill -{sig} \"$X\" 2>/dev/null; else kill -{sig} \"$X\" 2>/dev/null; fi; done; fi; fi";
+        return $"PF={ShellQuote(pidFile)}; if [ -f \"$PF\" ]; then P=$(cat \"$PF\" 2>/dev/null); if [ -n \"$P\" ]; then US=0; sudo -n true 2>/dev/null && US=1; (ps -eo pid=,ppid= 2>/dev/null || ps -axo pid=,ppid=) | awk -v r=\"$P\" '{{pp[$1]=$2}} END{{q[1]=r;h=1;t=1;while(h<=t){{x=q[h++];print x;for(i in pp)if(pp[i]==x)q[++t]=i}}}}' | while read -r X; do [ -n \"$X\" ] || continue; if [ \"$US\" = 1 ]; then sudo -n kill -{sig} \"$X\" 2>/dev/null; else kill -{sig} \"$X\" 2>/dev/null; fi; done; fi; fi";
     }
 
     private static async Task SendMacSignalAsync(MacRemoteConfig mac, string jobToken, string signal)

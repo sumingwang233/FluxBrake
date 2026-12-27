@@ -1,0 +1,4 @@
+#!/bin/bash
+rm -f "$TRIM_APPDEST/app.sock" "$TRIM_PKGVAR/fluxbrake.pid"
+rm -rf "$TRIM_PKGVAR/work"
+exit 0

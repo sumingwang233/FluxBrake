@@ -5,6 +5,199 @@ using FluxBrake.Services;
 
 namespace FluxBrake.Models;
 
+public sealed class RemoteServerNode
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "Remote Node";
+    public bool Enabled { get; set; } = true;
+    public string NodeType { get; set; } = "mac_ssh";           // mac_ssh | linux_ssh | fluxbrake_api
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; } = 22;
+    public string Username { get; set; } = string.Empty;
+    public string IdentityFile { get; set; } = string.Empty;    // Optional SSH key path; never stores passwords
+    public string ApiToken { get; set; } = string.Empty;        // Optional Bearer token for fluxbrake_api
+    public string Tool { get; set; } = "HandBrakeCLI";          // HandBrakeCLI | ffmpeg
+    public string ToolPath { get; set; } = string.Empty;        // Empty = auto-detect
+    public string VideoEncoder { get; set; } = "vt_h265_10bit"; // Mac: vt_h265_10bit | vt_h265 | vt_h264; Linux/API: auto | vaapi_hevc | qsv_hevc | nvenc_hevc | libx265 | libx264
+    public int Quality { get; set; } = 60;                      // 0..100
+    public string Preset { get; set; } = "quality";             // quality | speed
+    public string ProcessPriority { get; set; } = "normal";     // background | low | normal | high
+    public int Concurrency { get; set; } = 1;                   // 1..4
+    public bool UseLocalCache { get; set; } = true;
+    public bool EnableHardwareDecode { get; set; } = true;
+    public string WindowsSourcePrefix { get; set; } = string.Empty;
+    public string RemoteSourcePrefix { get; set; } = string.Empty;
+    public string WindowsOutputPrefix { get; set; } = string.Empty;
+    public string RemoteOutputPrefix { get; set; } = string.Empty;
+    public string ExtraArgs { get; set; } = string.Empty;
+
+    public void Normalize()
+    {
+        if (string.IsNullOrWhiteSpace(Id))
+            Id = Guid.NewGuid().ToString("N")[..8];
+        Name = string.IsNullOrWhiteSpace(Name) ? "Remote Node" : Name.Trim();
+        NodeType = (NodeType ?? "mac_ssh").Trim().ToLowerInvariant();
+        if (NodeType is not ("mac_ssh" or "linux_ssh" or "fluxbrake_api"))
+            NodeType = "mac_ssh";
+
+        Host = (Host ?? string.Empty).Trim();
+        if (NodeType == "fluxbrake_api" &&
+            (Host.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || Host.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
+            Uri.TryCreate(Host, UriKind.Absolute, out var parsedUri))
+        {
+            if (!parsedUri.IsDefaultPort && parsedUri.Port is > 0 and <= 65535)
+                Port = parsedUri.Port;
+            Host = parsedUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
+                ? $"https://{parsedUri.Host}"
+                : parsedUri.Host;
+        }
+        Username = (Username ?? string.Empty).Trim();
+        IdentityFile = (IdentityFile ?? string.Empty).Trim();
+        ApiToken = (ApiToken ?? string.Empty).Trim();
+        ToolPath = (ToolPath ?? string.Empty).Trim();
+        WindowsSourcePrefix = (WindowsSourcePrefix ?? string.Empty).Trim();
+        RemoteSourcePrefix = (RemoteSourcePrefix ?? string.Empty).Trim();
+        WindowsOutputPrefix = (WindowsOutputPrefix ?? string.Empty).Trim();
+        RemoteOutputPrefix = (RemoteOutputPrefix ?? string.Empty).Trim();
+        ExtraArgs = (ExtraArgs ?? string.Empty).Trim();
+
+        if (Port is <= 0 or > 65535)
+            Port = NodeType == "fluxbrake_api" ? 19821 : 22;
+
+        if (NodeType == "mac_ssh")
+        {
+            if (Tool is not ("HandBrakeCLI" or "ffmpeg")) Tool = "HandBrakeCLI";
+            if (VideoEncoder is not ("vt_h265_10bit" or "vt_h265" or "vt_h264")) VideoEncoder = "vt_h265_10bit";
+        }
+        else
+        {
+            Tool = "ffmpeg";
+            if (VideoEncoder is not ("auto" or "vaapi_hevc" or "qsv_hevc" or "nvenc_hevc" or "libx265" or "libx264"))
+                VideoEncoder = "auto";
+        }
+
+        Quality = Math.Clamp(Quality, 0, 100);
+        if (Preset is not ("quality" or "speed")) Preset = "quality";
+        if (ProcessPriority is not ("background" or "low" or "normal" or "high")) ProcessPriority = "normal";
+        Concurrency = Math.Clamp(Concurrency, 1, 4);
+    }
+
+    public MacRemoteConfig ToMacRemoteConfig() => new()
+    {
+        Host = Host,
+        Port = Port,
+        Username = Username,
+        IdentityFile = IdentityFile,
+        Tool = Tool is "HandBrakeCLI" or "ffmpeg" ? Tool : "HandBrakeCLI",
+        ToolPath = ToolPath,
+        WindowsSourcePrefix = WindowsSourcePrefix,
+        MacSourcePrefix = RemoteSourcePrefix,
+        WindowsOutputPrefix = WindowsOutputPrefix,
+        MacOutputPrefix = RemoteOutputPrefix,
+        VideoEncoder = VideoEncoder is "vt_h265_10bit" or "vt_h265" or "vt_h264" ? VideoEncoder : "vt_h265_10bit",
+        Quality = Quality,
+        Preset = Preset,
+        ProcessPriority = ProcessPriority,
+        Concurrency = Math.Clamp(Concurrency, 1, 3),
+        UseLocalCache = UseLocalCache,
+        EnableHardwareDecode = EnableHardwareDecode,
+        ExtraArgs = ExtraArgs
+    };
+
+    public static RemoteServerNode FromMacRemoteConfig(MacRemoteConfig mac, string name = "Mac")
+    {
+        var node = new RemoteServerNode
+        {
+            Id = "mac_legacy",
+            Name = name,
+            Enabled = true,
+            NodeType = "mac_ssh",
+            Host = mac.Host,
+            Port = mac.Port,
+            Username = mac.Username,
+            IdentityFile = mac.IdentityFile,
+            Tool = mac.Tool,
+            ToolPath = mac.ToolPath,
+            VideoEncoder = mac.VideoEncoder,
+            Quality = mac.Quality,
+            Preset = mac.Preset,
+            ProcessPriority = mac.ProcessPriority,
+            Concurrency = mac.Concurrency,
+            UseLocalCache = mac.UseLocalCache,
+            EnableHardwareDecode = mac.EnableHardwareDecode,
+            WindowsSourcePrefix = mac.WindowsSourcePrefix,
+            RemoteSourcePrefix = mac.MacSourcePrefix,
+            WindowsOutputPrefix = mac.WindowsOutputPrefix,
+            RemoteOutputPrefix = mac.MacOutputPrefix,
+            ExtraArgs = mac.ExtraArgs
+        };
+        node.Normalize();
+        return node;
+    }
+
+    public static RemoteServerNode CreatePreset(string kind, string? defaultName = null)
+    {
+        var normKind = (kind ?? "mac_ssh").Trim().ToLowerInvariant();
+        if (normKind == "fluxbrake_api")
+        {
+            var api = new RemoteServerNode
+            {
+                Name = string.IsNullOrWhiteSpace(defaultName) ? "fnOS / API" : defaultName,
+                Enabled = true,
+                NodeType = "fluxbrake_api",
+                Port = 19821,
+                Tool = "ffmpeg",
+                VideoEncoder = "auto",
+                Quality = 26,
+                Preset = "quality",
+                ProcessPriority = "normal",
+                Concurrency = 1,
+                UseLocalCache = true,
+                EnableHardwareDecode = true
+            };
+            api.Normalize();
+            return api;
+        }
+        if (normKind == "linux_ssh")
+        {
+            var linux = new RemoteServerNode
+            {
+                Name = string.IsNullOrWhiteSpace(defaultName) ? "Linux / NAS" : defaultName,
+                Enabled = true,
+                NodeType = "linux_ssh",
+                Port = 22,
+                Tool = "ffmpeg",
+                VideoEncoder = "auto",
+                Quality = 26,
+                Preset = "quality",
+                ProcessPriority = "normal",
+                Concurrency = 1,
+                UseLocalCache = true,
+                EnableHardwareDecode = true
+            };
+            linux.Normalize();
+            return linux;
+        }
+        var mac = new RemoteServerNode
+        {
+            Name = string.IsNullOrWhiteSpace(defaultName) ? "Mac" : defaultName,
+            Enabled = true,
+            NodeType = "mac_ssh",
+            Port = 22,
+            Tool = "HandBrakeCLI",
+            VideoEncoder = "vt_h265_10bit",
+            Quality = 60,
+            Preset = "quality",
+            ProcessPriority = "normal",
+            Concurrency = 1,
+            UseLocalCache = true,
+            EnableHardwareDecode = true
+        };
+        mac.Normalize();
+        return mac;
+    }
+}
+
 public sealed class MacRemoteConfig
 {
     public string Host { get; set; } = string.Empty;
@@ -118,9 +311,19 @@ public sealed class AppConfig
     public string ProcessPriority { get; set; } = "Idle"; // Idle | BelowNormal | Normal | AboveNormal | High
     public bool WriteTempThenRename { get; set; } = true;
     public bool DeleteSourceAfterSuccess { get; set; } = false;
+    public bool EnableDiskSpaceGuard { get; set; } = true;
+    public double MinFreeDiskSpaceGb { get; set; } = 2.0;
 
-    // Remote macOS Apple Silicon settings
+    // Built-in LAN monitor & control API (Android APK / Web dashboard)
+    public bool EnableMonitorApi { get; set; } = true;
+    public int MonitorApiPort { get; set; } = 19820;
+    public string MonitorApiToken { get; set; } = string.Empty;
+
+    // Remote macOS Apple Silicon settings (kept for backward compatibility)
     public MacRemoteConfig MacRemote { get; set; } = new();
+
+    // Multi-server custom remote nodes (mac_ssh | linux_ssh | fluxbrake_api)
+    public List<RemoteServerNode> RemoteNodes { get; set; } = [];
 
     public static bool IsPortableMode =>
         File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.mode"));
@@ -254,5 +457,26 @@ public sealed class AppConfig
 
         MacRemote ??= new MacRemoteConfig();
         MacRemote.Normalize();
+
+        MinFreeDiskSpaceGb = double.IsNaN(MinFreeDiskSpaceGb) || double.IsInfinity(MinFreeDiskSpaceGb)
+            ? 2.0
+            : Math.Clamp(MinFreeDiskSpaceGb, 0.1, 500.0);
+        if (MonitorApiPort is < 1024 or > 65535)
+            MonitorApiPort = 19820;
+        MonitorApiToken = (MonitorApiToken ?? string.Empty).Trim();
+
+        RemoteNodes ??= [];
+        foreach (var node in RemoteNodes)
+            node.Normalize();
+
+        if (RemoteNodes.Count == 0 && !string.IsNullOrWhiteSpace(MacRemote.Host))
+        {
+            RemoteNodes.Add(RemoteServerNode.FromMacRemoteConfig(MacRemote));
+        }
+        else if (RemoteNodes.FirstOrDefault(n => n.Enabled && n.NodeType == "mac_ssh") is RemoteServerNode firstMac)
+        {
+            MacRemote = firstMac.ToMacRemoteConfig();
+            MacRemote.Normalize();
+        }
     }
 }

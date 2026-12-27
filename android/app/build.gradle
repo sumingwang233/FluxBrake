@@ -1,0 +1,16 @@
+apply plugin: 'com.android.application'
+android {
+    namespace 'com.fluxbrake.monitor'
+    compileSdk 34
+    defaultConfig {
+        applicationId "com.fluxbrake.monitor"
+        minSdk 26
+        targetSdk 34
+        versionCode 106
+        versionName "1.0.6"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}

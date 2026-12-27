@@ -109,6 +109,16 @@ public sealed class TrayIconService : IDisposable
         catch { }
     }
 
+    public void ShowWarningNotification(string title, string message)
+    {
+        if (_disposed) return;
+        try
+        {
+            _notifyIcon.ShowBalloonTip(6000, title, message, WinForms.ToolTipIcon.Warning);
+        }
+        catch { }
+    }
+
     private void UpdatePauseMenuText()
     {
         _pauseItem.Text = LocalizationManager.T(_isPaused ? "LocBtnResumeNow" : "LocBtnPauseNow");

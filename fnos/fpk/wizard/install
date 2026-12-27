@@ -1,0 +1,9 @@
+[
+  {
+    "stepTitle": "服务配置",
+    "items": [
+      {"type": "text", "field": "wizard_port", "label": "节点 API 监听端口（默认 19821，供 Windows FluxBrake 集群与安卓监控端连接）", "initValue": "19821"},
+      {"type": "text", "field": "wizard_token", "label": "可选 API 访问口令（留空则局域网内免密访问）", "initValue": ""}
+    ]
+  }
+]

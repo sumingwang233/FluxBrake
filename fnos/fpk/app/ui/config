@@ -1,0 +1,14 @@
+{
+  ".url": {
+    "fluxbrake.main": {
+      "title": "FluxBrake 转码中心",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/fluxbrake",
+      "gatewaySocket": "app.sock",
+      "url": "/app/fluxbrake",
+      "allUsers": false
+    }
+  }
+}

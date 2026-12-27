@@ -248,6 +248,7 @@ public static partial class MacRemoteEngine
 
         var remoteCmd = BuildRemoteEncodeCommand(item, cfg, macSrcPath, macTmpPath, macOutPath, macOutDir, tmpToken);
         var sw = Stopwatch.StartNew();
+        item.AssignedNode = LocalizationManager.T("LocMsgNodeMac");
         item.State = QueueItemState.EncodingMac;
         item.ErrorMessage = string.Empty;
         item.SpeedInfo = string.Empty;

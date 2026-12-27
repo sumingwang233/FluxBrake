@@ -1,0 +1,17 @@
+appname=fluxbrake
+version=1.0.6
+display_name=FluxBrake 转码中心
+desc=面向飞牛 fnOS 的高速视频转码与多机协同计算节点。支持 Intel VAAPI 硬编与 libx265 回退、授权目录批量转码、磁盘安全阈值保护，并可作为 Windows FluxBrake 集群节点与安卓端实时监控目标。
+source=thirdparty
+platform=x86
+maintainer=FluxBrake Contributors
+maintainer_url=https://github.com/sumingwang233/FluxBrake
+distributor=FluxBrake Contributors
+distributor_url=https://github.com/sumingwang233/FluxBrake
+changelog=1.0.6：首发飞牛 fnOS 原生应用包，内置 Worker 协同转码 API 与实时监控面板，支持 VAAPI 硬编检测、libx265 自动回退、流式上传下载与磁盘空间安全阈值保护。
+desktop_uidir=ui
+desktop_applaunchname=fluxbrake.main
+os_min_version=1.1.3100
+ctl_stop=true
+disable_authorization_path=false
+checkport=false
