@@ -22,6 +22,11 @@
 
 ## 核心特性
 
+- **单实例唤醒、运行中实时调整并发与优先级、防重复入队与节点匹配提示（v1.0.7 Windows）**：
+  - **单实例限制（测试/开发除外）**：使用命名 `Mutex` + 激活事件防止多开重复托盘图标；再次双击启动会自动唤醒后台托盘窗口到前台（`Debug` 构建、附加调试器、`--selftest-features`、`--headless-batch`、`--allow-multi-instance` 或环境变量 `FLUXBRAKE_ALLOW_MULTI_INSTANCE=1` 自动放行多开）。
+  - **运行时实时生效**：队列运行中修改本机并发数、远程节点并发数或本机进程优先级立即生效，扩缩容平滑增减工作槽位并同步更新运行中 `NVEncC64` / `ffmpeg` 进程优先级与状态栏汇总（例如 `NV×2 + Mac×2` -> `NV×4 + Mac×4`）；远程节点新派发任务自动读取最新优先级。
+  - **队列重复入队修复**：修复 `AddInputsAsync` 在异步扫描前快照判重导致的并发拖入重复任务问题。
+  - **节点路径未匹配提示**：当某远程节点与当前队列 0 条任务匹配路径前缀时，会在实时编码栏明确提示，避免静默空跑。
 - **总体积变化汇总、磁盘安全阈值、多机自定义集群、飞牛 FPK、macOS 客户端与安卓监控端（v1.0.6）**：
   - **总体积变化**：队列完成后在总进度条旁展示所有已完成任务的总体积变化（如 `总体积 12.4 GB → 4.1 GB · -67% · 省 8.3 GB`）。
   - **目标磁盘空间安全阈值**：参照 HandBrake 在 **设置 → 输出** 新增磁盘保护开关（默认 `2 GB`，可自定义），实时显示目标盘剩余空间；启动前与转码期间每 `3` 秒巡检，低于阈值立即安全停机并弹出系统托盘告警。
@@ -54,12 +59,12 @@ flowchart LR
 
 ## 安装与使用
 
-前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（`v1.0.6`）：
+前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（Windows `v1.0.7`；macOS / 飞牛 fnOS / Android 沿用 `v1.0.6`）：
 
 | 发行包 | 适用平台与说明 |
 | :--- | :--- |
-| `FluxBrake-1.0.6-win-x64-Setup.exe` | Windows 10/11 安装版（自包含 .NET 10，支持自动覆盖升级） |
-| `FluxBrake-1.0.6-win-x64-Portable.zip` | Windows 10/11 便携版（解压即用，同目录保存 `config.json`） |
+| `FluxBrake-1.0.7-win-x64-Setup.exe` | Windows 10/11 安装版（自包含 .NET 10，支持自动覆盖升级） |
+| `FluxBrake-1.0.7-win-x64-Portable.zip` | Windows 10/11 便携版（解压即用，同目录保存 `config.json`） |
 | `FluxBrake-1.0.6-macos-arm64.dmg` | macOS Apple Silicon 原生 SwiftUI 客户端（VideoToolbox 硬编 + 监控 API） |
 | `FluxBrake-1.0.6-fnos-x86.fpk` | 飞牛 fnOS 原生应用包（内置静态 `ffmpeg`/`ffprobe` + 统一网关 UI + Worker API `19821`） |
 | `FluxBrake-1.0.6-android.apk` | 安卓实时监控管理端（Android 8.0+，支持连接 Windows / Mac / 飞牛节点） |

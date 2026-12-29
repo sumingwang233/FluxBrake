@@ -80,6 +80,28 @@ public sealed class ProcessPauseController
         StateChanged?.Invoke();
     }
 
+    public int ApplyLocalPriority(ProcessPriorityClass priorityClass)
+    {
+        List<Process> snapshot;
+        lock (_lock)
+            snapshot = [.. _localProcs];
+
+        var updated = 0;
+        foreach (var proc in snapshot)
+        {
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    proc.PriorityClass = priorityClass;
+                    updated++;
+                }
+            }
+            catch { }
+        }
+        return updated;
+    }
+
     public void RegisterMacJob(string jobToken, MacRemoteConfig mac, QueueItem item)
     {
         bool pauseNow;

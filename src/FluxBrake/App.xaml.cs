@@ -15,6 +15,7 @@ public partial class App : Application
     private const int AttachParentProcess = -1;
 
     private static readonly string CrashLogPath = Path.Combine(Path.GetTempPath(), "fluxbrake_error.log");
+    private SingleInstanceGuard? _singleInstance;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -62,6 +63,18 @@ public partial class App : Application
             return;
         }
 
+        if (!SingleInstanceGuard.ShouldBypassCurrent(e.Args))
+        {
+            _singleInstance = SingleInstanceGuard.TryAcquire(
+                out var alreadyRunning,
+                onActivate: () => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.BringToFrontFromActivation()));
+            if (alreadyRunning)
+            {
+                Shutdown(0);
+                return;
+            }
+        }
+
         var cfg = AppConfig.Load();
         LocalizationManager.ApplyLanguage(cfg.Language);
         ThemeManager.ApplyTheme(cfg.Theme, null, cfg.BackgroundOpacity);
@@ -70,6 +83,13 @@ public partial class App : Application
         var win = new MainWindow(e.Args, cfg);
         MainWindow = win;
         win.Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _singleInstance?.Dispose();
+        _singleInstance = null;
+        base.OnExit(e);
     }
 
     private static int RunFeatureSelfTest()
@@ -807,6 +827,70 @@ public partial class App : Application
             mSrv.Stop();
         }
         Console.WriteLine("[TEST] MonitorApiServer loopback auth & control OK");
+
+        // Test SingleInstanceGuard bypass rules & isolated mutex/activation signaling
+        if (SingleInstanceGuard.ShouldBypass([], false, null, false) ||
+            !SingleInstanceGuard.ShouldBypass(["--selftest-features"], false, null, false) ||
+            !SingleInstanceGuard.ShouldBypass(["--headless-batch"], false, null, false) ||
+            !SingleInstanceGuard.ShouldBypass(["--allow-multi-instance"], false, null, false) ||
+            !SingleInstanceGuard.ShouldBypass([], true, null, false) ||
+            !SingleInstanceGuard.ShouldBypass([], false, "1", false) ||
+            !SingleInstanceGuard.ShouldBypass([], false, null, true))
+        {
+            Console.WriteLine("[FAIL] SingleInstanceGuard.ShouldBypass rules mismatch");
+            return 1;
+        }
+        var testToken = Guid.NewGuid().ToString("N")[..8];
+        var testMutex = $@"Local\FluxBrake_SelfTest_Mutex_{testToken}";
+        var testEvent = $@"Local\FluxBrake_SelfTest_Event_{testToken}";
+        var activated = new ManualResetEventSlim(false);
+        using (var first = SingleInstanceGuard.TryAcquire(out var firstDup, () => activated.Set(), testMutex, testEvent))
+        {
+            if (first is null || firstDup)
+            {
+                Console.WriteLine("[FAIL] SingleInstanceGuard failed to acquire primary instance");
+                return 1;
+            }
+            var second = SingleInstanceGuard.TryAcquire(out var secondDup, null, testMutex, testEvent);
+            if (second is not null || !secondDup)
+            {
+                second?.Dispose();
+                Console.WriteLine("[FAIL] SingleInstanceGuard allowed duplicate instance");
+                return 1;
+            }
+            if (!activated.Wait(1500))
+            {
+                Console.WriteLine("[FAIL] SingleInstanceGuard did not signal primary activation");
+                return 1;
+            }
+        }
+        using (var third = SingleInstanceGuard.TryAcquire(out var thirdDup, null, testMutex, testEvent))
+        {
+            if (third is null || thirdDup)
+            {
+                Console.WriteLine("[FAIL] SingleInstanceGuard failed to re-acquire after dispose");
+                return 1;
+            }
+        }
+        Console.WriteLine("[TEST] SingleInstanceGuard mutex, activation & dev/test bypass OK");
+
+        // Test live priority parsing & empty-process ApplyLocalPriority safety
+        if (TranscodeEngine.ParsePriority("Idle") != System.Diagnostics.ProcessPriorityClass.Idle ||
+            TranscodeEngine.ParsePriority("BelowNormal") != System.Diagnostics.ProcessPriorityClass.BelowNormal ||
+            TranscodeEngine.ParsePriority("Normal") != System.Diagnostics.ProcessPriorityClass.Normal ||
+            TranscodeEngine.ParsePriority("AboveNormal") != System.Diagnostics.ProcessPriorityClass.AboveNormal ||
+            TranscodeEngine.ParsePriority("High") != System.Diagnostics.ProcessPriorityClass.High)
+        {
+            Console.WriteLine("[FAIL] TranscodeEngine.ParsePriority mapping mismatch");
+            return 1;
+        }
+        var emptyPauseCtrl = new ProcessPauseController();
+        if (emptyPauseCtrl.ApplyLocalPriority(System.Diagnostics.ProcessPriorityClass.High) != 0)
+        {
+            Console.WriteLine("[FAIL] ApplyLocalPriority with no running processes should return 0");
+            return 1;
+        }
+        Console.WriteLine("[TEST] Live priority mapping & ApplyLocalPriority safety OK");
 
         Console.WriteLine("[TEST] Priority, language, font & onboarding options OK");
         Console.WriteLine($"[TEST] StorageMode Portable={AppConfig.IsPortableMode} ConfigPath={AppConfig.DefaultConfigPath}");

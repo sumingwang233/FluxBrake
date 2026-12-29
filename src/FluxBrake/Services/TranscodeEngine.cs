@@ -725,7 +725,7 @@ public static partial class TranscodeEngine
         return outText + "\n" + errText;
     }
 
-    private static ProcessPriorityClass ParsePriority(string priority) => priority switch
+    public static ProcessPriorityClass ParsePriority(string priority) => priority switch
     {
         "Idle" => ProcessPriorityClass.Idle,
         "BelowNormal" => ProcessPriorityClass.BelowNormal,

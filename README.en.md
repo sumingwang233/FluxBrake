@@ -22,6 +22,11 @@
 
 ## Features
 
+- **Single-Instance Activation, Live Concurrency/Priority Updates, Dedup Fix & Path-Mismatch Hint (v1.0.7 Windows)**:
+  - **Single-Instance Guard (test/dev exempt)**: Named `Mutex` + activation event prevents duplicate tray icons and brings the existing background window to front on relaunch (`Debug` builds, attached debugger, `--selftest-features`, `--headless-batch`, `--allow-multi-instance`, and `FLUXBRAKE_ALLOW_MULTI_INSTANCE=1` bypass the lock).
+  - **Live Concurrency & Priority Scaling**: Changing local concurrency, remote node concurrency, or local process priority mid-queue now scales worker slots smoothly up/down, updates active `NVEncC64`/`ffmpeg` process priority immediately, and refreshes the status banner (remote nodes pick up updated priority on newly dispatched jobs).
+  - **Duplicate Enqueue Fix**: Fixed `AddInputsAsync` snapshot-before-await race when overlapping folder scans occur.
+  - **Zero-Match Node Warning**: Logs an explicit notice whenever a remote node matches 0 queued items instead of exiting silently.
 - **Total Size Summary, Disk Space Guard, Multi-Node Cluster, fnOS FPK, macOS DMG & Android APK (v1.0.6)**:
   - **Total Size Summary**: Displays combined before/after size and percentage savings beside the overall progress bar once a batch finishes.
   - **Target Disk Free-Space Guard**: Configurable minimum free space threshold (default `2 GB`) under **Settings → Output** with live free-space readout, pre-start validation, and a 3-second active watchdog that stops safely and alerts via the system tray.
@@ -41,12 +46,12 @@
 
 ## Installation
 
-Download `v1.0.6` from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
+Download Windows `v1.0.7` (macOS / fnOS / Android remain at `v1.0.6`) from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
 
 | Package | Platform & Purpose |
 | :--- | :--- |
-| `FluxBrake-1.0.6-win-x64-Setup.exe` | Windows 10/11 installer (self-contained .NET 10, seamless upgrade) |
-| `FluxBrake-1.0.6-win-x64-Portable.zip` | Windows 10/11 portable edition (`config.json` beside `FluxBrake.exe`) |
+| `FluxBrake-1.0.7-win-x64-Setup.exe` | Windows 10/11 installer (self-contained .NET 10, seamless upgrade) |
+| `FluxBrake-1.0.7-win-x64-Portable.zip` | Windows 10/11 portable edition (`config.json` beside `FluxBrake.exe`) |
 | `FluxBrake-1.0.6-macos-arm64.dmg` | macOS Apple Silicon native SwiftUI client (VideoToolbox + Monitor API) |
 | `FluxBrake-1.0.6-fnos-x86.fpk` | fnOS NAS native package (bundled static `ffmpeg`/`ffprobe` + gateway UI + Worker API `:19821`) |
 | `FluxBrake-1.0.6-android.apk` | Android 8.0+ live queue monitor & controller (Windows / Mac / fnOS) |
