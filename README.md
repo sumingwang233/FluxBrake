@@ -22,6 +22,9 @@
 
 ## 核心特性
 
+- **修复短队列双机卡死回归（v1.0.8 Windows）**：
+  - 修复 `v1.0.7` 中当待转码任务数少于等于本机并发且开启远程节点（例如 `total=2, NV=4, Mac=4`）时，动态补槽 `while` 循环在 UI 主线程同步空退导致 `100%` 单核死循环与界面卡死的问题。
+  - 全部 3 处动态补槽循环改为按剩余任务数一次性计算 `ComputeSpawnCount` + `for` 循环，并统一经 `Task.Run` 投递线程池执行，同时补齐取消/磁盘阈值守护及故障回流重唤醒。
 - **单实例唤醒、运行中实时调整并发与优先级、防重复入队与节点匹配提示（v1.0.7 Windows）**：
   - **单实例限制（测试/开发除外）**：使用命名 `Mutex` + 激活事件防止多开重复托盘图标；再次双击启动会自动唤醒后台托盘窗口到前台（`Debug` 构建、附加调试器、`--selftest-features`、`--headless-batch`、`--allow-multi-instance` 或环境变量 `FLUXBRAKE_ALLOW_MULTI_INSTANCE=1` 自动放行多开）。
   - **运行时实时生效**：队列运行中修改本机并发数、远程节点并发数或本机进程优先级立即生效，扩缩容平滑增减工作槽位并同步更新运行中 `NVEncC64` / `ffmpeg` 进程优先级与状态栏汇总（例如 `NV×2 + Mac×2` -> `NV×4 + Mac×4`）；远程节点新派发任务自动读取最新优先级。
@@ -59,12 +62,12 @@ flowchart LR
 
 ## 安装与使用
 
-前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（Windows `v1.0.7`；macOS / 飞牛 fnOS / Android 沿用 `v1.0.6`）：
+前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（Windows `v1.0.8`；macOS / 飞牛 fnOS / Android 沿用 `v1.0.6`）：
 
 | 发行包 | 适用平台与说明 |
 | :--- | :--- |
-| `FluxBrake-1.0.7-win-x64-Setup.exe` | Windows 10/11 安装版（自包含 .NET 10，支持自动覆盖升级） |
-| `FluxBrake-1.0.7-win-x64-Portable.zip` | Windows 10/11 便携版（解压即用，同目录保存 `config.json`） |
+| `FluxBrake-1.0.8-win-x64-Setup.exe` | Windows 10/11 安装版（自包含 .NET 10，支持自动覆盖升级） |
+| `FluxBrake-1.0.8-win-x64-Portable.zip` | Windows 10/11 便携版（解压即用，同目录保存 `config.json`） |
 | `FluxBrake-1.0.6-macos-arm64.dmg` | macOS Apple Silicon 原生 SwiftUI 客户端（VideoToolbox 硬编 + 监控 API） |
 | `FluxBrake-1.0.6-fnos-x86.fpk` | 飞牛 fnOS 原生应用包（内置静态 `ffmpeg`/`ffprobe` + 统一网关 UI + Worker API `19821`） |
 | `FluxBrake-1.0.6-android.apk` | 安卓实时监控管理端（Android 8.0+，支持连接 Windows / Mac / 飞牛节点） |

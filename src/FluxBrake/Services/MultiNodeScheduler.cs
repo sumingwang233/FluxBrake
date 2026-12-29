@@ -40,6 +40,41 @@ public sealed class MultiNodeScheduler
         }
     }
 
+    public int RemainingSharedCount
+    {
+        get
+        {
+            lock (_lock)
+                return _sharedPool.Count;
+        }
+    }
+
+    public int RemainingLocalOnlyCount
+    {
+        get
+        {
+            lock (_lock)
+                return _localOnlyPool.Count;
+        }
+    }
+
+    public int RemainingTotalCount
+    {
+        get
+        {
+            lock (_lock)
+                return _sharedPool.Count + _localOnlyPool.Count;
+        }
+    }
+
+    public static int ComputeSpawnCount(int desiredWorkers, int activeWorkers, int remainingWork, bool stopRequested)
+    {
+        if (stopRequested || desiredWorkers <= 0 || remainingWork <= 0)
+            return 0;
+        var cap = Math.Min(desiredWorkers, activeWorkers + remainingWork);
+        return Math.Max(0, cap - activeWorkers);
+    }
+
     public bool TryTakeForLocal(out QueueItem? item)
     {
         lock (_lock)

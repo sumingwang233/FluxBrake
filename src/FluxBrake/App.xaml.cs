@@ -790,6 +790,71 @@ public partial class App : Application
         msched.ReturnToLocalOnly(ms2);
         Console.WriteLine("[TEST] MultiNodeScheduler dispatch & failover OK");
 
+        // Regression test: v1.0.7 UI hang when total <= LocalConcurrency with remote enabled (e.g. total=2, Local=4, Mac=4)
+        if (MultiNodeScheduler.ComputeSpawnCount(2, 0, 2, false) != 2 ||
+            MultiNodeScheduler.ComputeSpawnCount(2, 0, 0, false) != 0 ||
+            MultiNodeScheduler.ComputeSpawnCount(4, 2, 1, false) != 1 ||
+            MultiNodeScheduler.ComputeSpawnCount(2, 4, 10, false) != 0 ||
+            MultiNodeScheduler.ComputeSpawnCount(4, 0, 5, true) != 0)
+        {
+            Console.WriteLine("[FAIL] MultiNodeScheduler.ComputeSpawnCount bounds check failed");
+            return 1;
+        }
+        var regSched = new MultiNodeScheduler([
+            new QueueItem { SourcePath = @"C:\dummy_reg_1.mp4", InputBytes = 1000, QueueOrder = 1 },
+            new QueueItem { SourcePath = @"C:\dummy_reg_2.mp4", InputBytes = 2000, QueueOrder = 2 }
+        ]);
+        if (regSched.RemainingTotalCount != 2 || regSched.RemainingSharedCount != 2 || regSched.RemainingLocalOnlyCount != 0)
+        {
+            Console.WriteLine("[FAIL] MultiNodeScheduler remaining counts mismatch");
+            return 1;
+        }
+        var simLock = new object();
+        var simTasks = new List<Task>();
+        var simLocalActive = 0;
+        var simRemoteActive = 0;
+        void SimSync()
+        {
+            lock (simLock)
+            {
+                var lSpawn = MultiNodeScheduler.ComputeSpawnCount(2, simLocalActive, regSched.RemainingTotalCount, false);
+                simLocalActive += lSpawn;
+                for (var i = 0; i < lSpawn; i++)
+                {
+                    simTasks.Add(Task.Run(async () =>
+                    {
+                        try
+                        {
+                            while (regSched.TryTakeForLocal(out var it) && it is not null)
+                                await Task.Delay(15);
+                        }
+                        finally { lock (simLock) simLocalActive--; }
+                    }));
+                }
+                var rSpawn = MultiNodeScheduler.ComputeSpawnCount(2, simRemoteActive, regSched.RemainingSharedCount, false);
+                simRemoteActive += rSpawn;
+                for (var i = 0; i < rSpawn; i++)
+                {
+                    simTasks.Add(Task.Run(() =>
+                    {
+                        try
+                        {
+                            while (regSched.TryTakeForRemote(_ => false, out _)) { }
+                        }
+                        finally { lock (simLock) simRemoteActive--; }
+                    }));
+                }
+            }
+        }
+        SimSync();
+        var simAll = Task.WhenAll(simTasks);
+        if (!simAll.Wait(TimeSpan.FromSeconds(2)) || simTasks.Count > 4 || !regSched.IsEmpty || simLocalActive != 0 || simRemoteActive != 0)
+        {
+            Console.WriteLine($"[FAIL] v1.0.8 worker spawn regression failed: count={simTasks.Count} empty={regSched.IsEmpty} l={simLocalActive} r={simRemoteActive}");
+            return 1;
+        }
+        Console.WriteLine("[TEST] MultiNodeScheduler ComputeSpawnCount & total<concurrency regression OK");
+
         // Test MonitorApiServer HTTP loopback lifecycle & auth
         var pauseCalled = false;
         using (var mSrv = new MonitorApiServer(

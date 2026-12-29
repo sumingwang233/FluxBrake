@@ -1452,6 +1452,7 @@ public partial class MainWindow : Window
                                         scheduler.ReturnToLocalOnly(item);
                                     AppendConsoleLine(LocalizationManager.T("LocMsgNodeRequeue", liveNode.Name, item.FileName, errText));
 
+                                    SyncClusterWorkers(isLiveUpdate: true);
                                     if (Interlocked.Increment(ref ns.InfraErrs) >= 2)
                                     {
                                         ns.Tripped = true;
@@ -1525,8 +1526,12 @@ public partial class MainWindow : Window
                     var anyChanged = false;
                     lock (workerLock)
                     {
-                        if (runLoopClosing || ct.IsCancellationRequested)
+                        var stop = runLoopClosing || ct.IsCancellationRequested || Volatile.Read(ref stoppedByDiskGuard) == 1;
+                        if (stop)
                             return;
+
+                        var remainingTotal = scheduler.RemainingTotalCount;
+                        var remainingShared = scheduler.RemainingSharedCount;
 
                         if (useLocal)
                         {
@@ -1536,10 +1541,12 @@ public partial class MainWindow : Window
                                 desiredLocalWorkers = nextLocal;
                                 anyChanged = true;
                             }
-                            while (activeLocalWorkers < desiredLocalWorkers && (!scheduler.IsEmpty || !isLiveUpdate))
+                            var localToSpawn = MultiNodeScheduler.ComputeSpawnCount(desiredLocalWorkers, activeLocalWorkers, remainingTotal, stop);
+                            if (localToSpawn > 0)
                             {
-                                activeLocalWorkers++;
-                                workerTasks.Add(RunLocalWorkerAsync());
+                                activeLocalWorkers += localToSpawn;
+                                for (var i = 0; i < localToSpawn; i++)
+                                    workerTasks.Add(Task.Run(RunLocalWorkerAsync));
                             }
                         }
 
@@ -1554,15 +1561,14 @@ public partial class MainWindow : Window
                                 ns.DesiredWorkers = nextNode;
                                 anyChanged = true;
                             }
-                            if (!isLiveUpdate || !scheduler.IsEmpty)
+                            var nodeToSpawn = MultiNodeScheduler.ComputeSpawnCount(ns.DesiredWorkers, ns.ActiveWorkers, remainingShared, stop);
+                            if (nodeToSpawn > 0)
                             {
-                                while (ns.ActiveWorkers < ns.DesiredWorkers)
-                                {
-                                    if (ns.ActiveWorkers == 0)
-                                        aliveRemoteNodeCount++;
-                                    ns.ActiveWorkers++;
-                                    workerTasks.Add(RunSingleNodeWorkerAsync(ns));
-                                }
+                                if (ns.ActiveWorkers == 0)
+                                    aliveRemoteNodeCount++;
+                                ns.ActiveWorkers += nodeToSpawn;
+                                for (var i = 0; i < nodeToSpawn; i++)
+                                    workerTasks.Add(Task.Run(() => RunSingleNodeWorkerAsync(ns)));
                             }
                         }
                     }
@@ -1676,7 +1682,8 @@ public partial class MainWindow : Window
                     var changed = false;
                     lock (workerLock)
                     {
-                        if (runLoopClosing || ct.IsCancellationRequested)
+                        var stop = runLoopClosing || ct.IsCancellationRequested || Volatile.Read(ref stoppedByDiskGuard) == 1;
+                        if (stop)
                             return;
                         var nextLocal = Math.Min(Math.Clamp(_config.LocalConcurrency, 1, 4), total);
                         if (nextLocal != desiredLocalWorkers)
@@ -1684,10 +1691,12 @@ public partial class MainWindow : Window
                             desiredLocalWorkers = nextLocal;
                             changed = true;
                         }
-                        while (activeLocalWorkers < desiredLocalWorkers && (!workQueue.IsEmpty || !isLiveUpdate))
+                        var toSpawn = MultiNodeScheduler.ComputeSpawnCount(desiredLocalWorkers, activeLocalWorkers, workQueue.Count, stop);
+                        if (toSpawn > 0)
                         {
-                            activeLocalWorkers++;
-                            workerTasks.Add(RunLocalPoolWorkerAsync());
+                            activeLocalWorkers += toSpawn;
+                            for (var i = 0; i < toSpawn; i++)
+                                workerTasks.Add(Task.Run(RunLocalPoolWorkerAsync));
                         }
                     }
                     if (changed || !isLiveUpdate)
