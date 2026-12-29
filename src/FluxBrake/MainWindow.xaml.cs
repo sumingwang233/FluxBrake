@@ -40,6 +40,8 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _cts;
     private ProcessPauseController? _pauseCtrl;
     private Action? _onLiveRunConfigChanged;
+    private Func<IReadOnlyList<QueueItem>, int>? _onLiveQueueItemsAdded;
+    private bool _isSyncingWhenDone;
     private readonly object _consoleLock = new();
     private readonly Queue<string> _consoleLines = new();
     private volatile bool _consoleDirty;
@@ -175,20 +177,49 @@ public partial class MainWindow : Window
     private async Task RefreshGpuBadgeAsync()
     {
         _lastGpuBanner = await TranscodeEngine.DetectGpuBannerAsync(_config);
-        UpdateGpuBadgeText();
         RefreshEngineStatusText();
         RefreshReadinessAndGuide();
     }
 
-    private void UpdateGpuBadgeText()
+    private void SyncWhenDoneBarFromConfig()
     {
-        var banner = string.IsNullOrWhiteSpace(_lastGpuBanner)
-            ? LocalizationManager.T("LocBadgeDetecting")
-            : _lastGpuBanner;
-        var concSuffix = _config.LocalConcurrency > 1 ? $" · ×{_config.LocalConcurrency}" : string.Empty;
-        var fullText = $"{banner} · {_config.ProcessPriority}{concSuffix}";
-        GpuBadgeText.Text = fullText;
-        BtnEngineBadge.ToolTip = LocalizationManager.T("LocTipEngineBadge", fullText);
+        if (CmbWhenDoneBar is null)
+            return;
+        var prev = _isSyncingWhenDone;
+        _isSyncingWhenDone = true;
+        try
+        {
+            var act = PostQueueActionService.NormalizeAction(_config.QueueCompletedAction);
+            if (act is "shutdown" or "notify" or "none")
+                CmbWhenDoneBar.SelectedValue = act;
+            else
+                CmbWhenDoneBar.SelectedIndex = -1;
+        }
+        finally
+        {
+            _isSyncingWhenDone = prev;
+        }
+    }
+
+    private void CmbWhenDoneBar_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingUi || _isSyncingWhenDone)
+            return;
+        if (CmbWhenDoneBar.SelectedValue is not string val)
+            return;
+        var normalized = PostQueueActionService.NormalizeAction(val);
+        _config.QueueCompletedAction = normalized;
+        var prev = _isSyncingWhenDone;
+        _isSyncingWhenDone = true;
+        try
+        {
+            CmbWhenDone.SelectedValue = normalized;
+        }
+        finally
+        {
+            _isSyncingWhenDone = prev;
+        }
+        try { _config.Save(); } catch { }
     }
 
     private void RefreshEngineStatusText()
@@ -275,6 +306,7 @@ public partial class MainWindow : Window
         SyncThemeUiOnly(_config.Theme);
         CmbCloseBehavior.SelectedValue = _config.CloseBehavior;
         CmbWhenDone.SelectedValue = _config.QueueCompletedAction;
+        SyncWhenDoneBarFromConfig();
         SldBgOpacity.Value = _config.BackgroundOpacity;
         LblBgOpacity.Text = $"{_config.BackgroundOpacity}%";
 
@@ -417,7 +449,7 @@ public partial class MainWindow : Window
         UpdateConfigSummaryPills();
         RefreshWaitingOutputPaths();
         RefreshEngineStatusText();
-        UpdateGpuBadgeText();
+        SyncWhenDoneBarFromConfig();
         RefreshReadinessAndGuide();
         RefreshDiskFreeLiveText();
         if (_isEncoding)
@@ -437,7 +469,7 @@ public partial class MainWindow : Window
         UpdateQueueStats();
         UpdateOverallSizeSummary(_showOverallSizeSummary);
         RefreshEngineStatusText();
-        UpdateGpuBadgeText();
+        SyncWhenDoneBarFromConfig();
         RefreshReadinessAndGuide();
         RefreshDiskFreeLiveText();
         foreach (var q in _queue)
@@ -562,9 +594,6 @@ public partial class MainWindow : Window
     private void BtnBackToQueue_Click(object sender, RoutedEventArgs e)
         => SetSettingsOpen(false);
 
-    private void BtnEngineBadge_Click(object sender, RoutedEventArgs e)
-        => SetSettingsOpen(true, "general");
-
     private void BtnSummaryPreset_Click(object sender, RoutedEventArgs e)
         => SetSettingsOpen(true, "video");
 
@@ -634,7 +663,7 @@ public partial class MainWindow : Window
         {
             OverallStatusText.Text = overall;
             StatusBarText.Text = statusBar;
-            _trayIcon?.UpdateState(_isEncoding, false, statusBar);
+            _trayIcon?.UpdateState(_isEncoding, false, string.IsNullOrWhiteSpace(statusBar) ? overall : statusBar);
         }
     }
 
@@ -658,9 +687,8 @@ public partial class MainWindow : Window
             BtnInstantPause.ToolTip = LocalizationManager.T("LocTipPauseNow");
             if (!string.IsNullOrWhiteSpace(_activeOverallStatusText))
                 OverallStatusText.Text = _activeOverallStatusText;
-            if (!string.IsNullOrWhiteSpace(_activeStatusBarText))
-                StatusBarText.Text = _activeStatusBarText;
-            _trayIcon?.UpdateState(true, false, StatusBarText.Text);
+            StatusBarText.Text = _activeStatusBarText;
+            _trayIcon?.UpdateState(true, false, string.IsNullOrWhiteSpace(_activeStatusBarText) ? _activeOverallStatusText : _activeStatusBarText);
         }
     }
 
@@ -1040,9 +1068,20 @@ public partial class MainWindow : Window
         UpdateQueueStats();
 
         var skipTip = skippedInOut > 0 ? LocalizationManager.T("LocMsgSkipInOut", skippedInOut) : string.Empty;
-        StatusBarText.Text = added.Count > 0
-            ? LocalizationManager.T("LocMsgAddedProbing", added.Count, skipTip)
-            : LocalizationManager.T("LocMsgNoneAdded", skipTip);
+        var liveMerged = 0;
+        if (_isEncoding && _onLiveQueueItemsAdded is not null)
+        {
+            var candidates = added.Where(q => q.IsSelected && q.State == QueueItemState.Waiting).ToList();
+            if (candidates.Count > 0)
+                liveMerged = _onLiveQueueItemsAdded(candidates);
+        }
+
+        if (!_isEncoding)
+        {
+            StatusBarText.Text = added.Count > 0
+                ? LocalizationManager.T("LocMsgAddedProbing", added.Count, skipTip)
+                : LocalizationManager.T("LocMsgNoneAdded", skipTip);
+        }
 
         if (added.Count == 0)
             return;
@@ -1051,6 +1090,8 @@ public partial class MainWindow : Window
         {
             foreach (var item in added)
             {
+                if (item.State != QueueItemState.Waiting || item.IsProbed)
+                    continue;
                 await MediaProbeService.ProbeAsync(item, _config);
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
                 {
@@ -1066,7 +1107,10 @@ public partial class MainWindow : Window
 
         RefreshWaitingOutputPaths();
         UpdateQueueStats();
-        StatusBarText.Text = LocalizationManager.T("LocMsgQueueReady", _queue.Count, skipTip);
+        if (!_isEncoding)
+            StatusBarText.Text = LocalizationManager.T("LocMsgQueueReady", _queue.Count, skipTip);
+        else if (liveMerged > 0)
+            _activeStatusBarText = LocalizationManager.T("LocMsgLiveQueueMerged", liveMerged, _queue.Count);
     }
 
     private async void Window_Drop(object sender, DragEventArgs e)
@@ -1267,19 +1311,36 @@ public partial class MainWindow : Window
             return updated;
         }
 
+        void RefreshOverallProgressUi()
+        {
+            var doneNow = Volatile.Read(ref finished);
+            var totalNow = Volatile.Read(ref total);
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                OverallProgressBar.Value = totalNow > 0 ? Math.Min(100.0, (double)doneNow / totalNow * 100.0) : 0;
+                OverallProgressText.Text = $"{doneNow} / {totalNow}";
+                UpdateQueueStats();
+            });
+        }
+
         async Task AwaitAllDynamicWorkersAsync()
         {
             while (true)
             {
                 Task[] pending;
                 lock (workerLock)
+                {
                     pending = workerTasks.Where(tk => !tk.IsCompleted).ToArray();
-                if (pending.Length == 0)
-                    break;
+                    if (pending.Length == 0)
+                    {
+                        runLoopClosing = true;
+                        _onLiveQueueItemsAdded = null;
+                        _onLiveRunConfigChanged = null;
+                        break;
+                    }
+                }
                 await Task.WhenAll(pending);
             }
-            lock (workerLock)
-                runLoopClosing = true;
         }
 
         try
@@ -1324,14 +1385,16 @@ public partial class MainWindow : Window
                     return parts.Count > 0 ? string.Join(" + ", parts) : $"NV×{Volatile.Read(ref desiredLocalWorkers)}";
                 }
 
-                void UpdateClusterBanner(bool logLiveChange)
+                void UpdateClusterBanner(bool logLiveChange, bool forceUiRefresh = false)
                 {
                     var summary = BuildClusterSummary();
-                    if (string.Equals(summary, lastBannerSummary, StringComparison.Ordinal) && logLiveChange)
+                    var totalNow = Volatile.Read(ref total);
+                    var summaryChanged = !string.Equals(summary, lastBannerSummary, StringComparison.Ordinal);
+                    if (!summaryChanged && logLiveChange && !forceUiRefresh)
                         return;
                     lastBannerSummary = summary;
 
-                    if (logLiveChange)
+                    if (logLiveChange && summaryChanged)
                         AppendConsoleLine(LocalizationManager.T("LocMsgLiveConfigUpdated", summary));
 
                     _ = Dispatcher.BeginInvoke(() =>
@@ -1342,20 +1405,20 @@ public partial class MainWindow : Window
                             var localCnt = Volatile.Read(ref desiredLocalWorkers);
                             SetActiveEncodingStatus(
                                 localCnt > 1
-                                    ? LocalizationManager.T("LocMsgLocalRunningMulti", localCnt, total)
-                                    : LocalizationManager.T("LocMsgDualRunningLocalOnly", total),
+                                    ? LocalizationManager.T("LocMsgLocalRunningMulti", localCnt, totalNow)
+                                    : LocalizationManager.T("LocMsgDualRunningLocalOnly", totalNow),
                                 LocalizationManager.T("LocMsgLocalStatusBar", LocalizationManager.T("LocMsgNodeLocal", _config.ProcessPriority)));
                         }
                         else if (useLocal)
                         {
                             SetActiveEncodingStatus(
-                                LocalizationManager.T("LocMsgClusterRunning", total, summary),
-                                LocalizationManager.T("LocMsgDualStatusBar"));
+                                LocalizationManager.T("LocMsgClusterRunning", totalNow, summary),
+                                string.Empty);
                         }
                         else
                         {
                             SetActiveEncodingStatus(
-                                LocalizationManager.T("LocMsgClusterRunning", total, summary),
+                                LocalizationManager.T("LocMsgClusterRunning", totalNow, summary),
                                 LocalizationManager.T("LocMsgLocalStatusBar", string.Join(", ", nodeStates.Select(ns => ResolveLiveNode(ns).Name))));
                         }
                     });
@@ -1396,13 +1459,8 @@ public partial class MainWindow : Window
                             else if (success) Interlocked.Increment(ref ok);
                             else if (!ct.IsCancellationRequested) Interlocked.Increment(ref failed);
 
-                            var doneNow = Interlocked.Increment(ref finished);
-                            _ = Dispatcher.BeginInvoke(() =>
-                            {
-                                OverallProgressBar.Value = (double)doneNow / total * 100.0;
-                                OverallProgressText.Text = $"{doneNow} / {total}";
-                                UpdateQueueStats();
-                            });
+                            Interlocked.Increment(ref finished);
+                            RefreshOverallProgressUi();
                         }
                     }
                     finally
@@ -1493,13 +1551,8 @@ public partial class MainWindow : Window
                                 Interlocked.Increment(ref failed);
                             }
 
-                            var doneNow = Interlocked.Increment(ref finished);
-                            _ = Dispatcher.BeginInvoke(() =>
-                            {
-                                OverallProgressBar.Value = (double)doneNow / total * 100.0;
-                                OverallProgressText.Text = $"{doneNow} / {total}";
-                                UpdateQueueStats();
-                            });
+                            Interlocked.Increment(ref finished);
+                            RefreshOverallProgressUi();
                         }
                     }
                     finally
@@ -1518,7 +1571,7 @@ public partial class MainWindow : Window
                     }
                 }
 
-                void SyncClusterWorkers(bool isLiveUpdate)
+                void SyncClusterWorkers(bool isLiveUpdate, bool forceBannerRefresh = false)
                 {
                     if (isLiveUpdate && useLocal)
                         ApplyLiveLocalPriorityIfChanged(logWhenChanged: true);
@@ -1530,12 +1583,13 @@ public partial class MainWindow : Window
                         if (stop)
                             return;
 
+                        var totalNow = Volatile.Read(ref total);
                         var remainingTotal = scheduler.RemainingTotalCount;
                         var remainingShared = scheduler.RemainingSharedCount;
 
                         if (useLocal)
                         {
-                            var nextLocal = Math.Min(Math.Clamp(_config.LocalConcurrency, 1, 4), total);
+                            var nextLocal = Math.Min(Math.Clamp(_config.LocalConcurrency, 1, 4), totalNow);
                             if (nextLocal != desiredLocalWorkers)
                             {
                                 desiredLocalWorkers = nextLocal;
@@ -1555,7 +1609,7 @@ public partial class MainWindow : Window
                             var live = ResolveLiveNode(ns);
                             var nextNode = (ns.Tripped || ns.HasZeroMatchAtStart || !live.Enabled)
                                 ? 0
-                                : Math.Min(Math.Clamp(live.Concurrency, 1, 4), total);
+                                : Math.Min(Math.Clamp(live.Concurrency, 1, 4), totalNow);
                             if (nextNode != ns.DesiredWorkers)
                             {
                                 ns.DesiredWorkers = nextNode;
@@ -1573,8 +1627,39 @@ public partial class MainWindow : Window
                         }
                     }
 
-                    if (anyChanged || !isLiveUpdate)
-                        UpdateClusterBanner(logLiveChange: isLiveUpdate && anyChanged);
+                    if (anyChanged || !isLiveUpdate || forceBannerRefresh)
+                        UpdateClusterBanner(logLiveChange: isLiveUpdate && anyChanged, forceUiRefresh: forceBannerRefresh);
+                }
+
+                int EnqueueClusterItems(IReadOnlyList<QueueItem> newItems)
+                {
+                    int merged;
+                    int newTotal;
+                    lock (workerLock)
+                    {
+                        if (runLoopClosing || ct.IsCancellationRequested || Volatile.Read(ref stoppedByDiskGuard) == 1)
+                            return 0;
+
+                        merged = scheduler.EnqueueRange(newItems);
+                        if (merged <= 0)
+                            return 0;
+
+                        newTotal = Interlocked.Add(ref total, merged);
+                        foreach (var ns in nodeStates)
+                        {
+                            if (ns.HasZeroMatchAtStart && !ns.Tripped)
+                            {
+                                var live = ResolveLiveNode(ns);
+                                if (live.Enabled && newItems.Any(it => RemoteNodeEngine.CanHandleSource(it, _config, live)))
+                                    ns.HasZeroMatchAtStart = false;
+                            }
+                        }
+                    }
+
+                    AppendConsoleLine(LocalizationManager.T("LocMsgLiveQueueMerged", merged, newTotal));
+                    RefreshOverallProgressUi();
+                    SyncClusterWorkers(isLiveUpdate: true, forceBannerRefresh: true);
+                    return merged;
                 }
 
                 if (useLocal && nodeStates.Count == 0)
@@ -1584,6 +1669,7 @@ public partial class MainWindow : Window
 
                 SyncClusterWorkers(isLiveUpdate: false);
                 _onLiveRunConfigChanged = () => SyncClusterWorkers(isLiveUpdate: true);
+                _onLiveQueueItemsAdded = EnqueueClusterItems;
                 await AwaitAllDynamicWorkersAsync();
 
                 if (Volatile.Read(ref stoppedByDiskGuard) == 1)
@@ -1604,6 +1690,7 @@ public partial class MainWindow : Window
                 void UpdateLocalBanner(bool logLiveChange)
                 {
                     var cnt = Volatile.Read(ref desiredLocalWorkers);
+                    var totalNow = Volatile.Read(ref total);
                     var nodeLabel = LocalizationManager.T("LocMsgNodeLocal", _config.ProcessPriority);
                     if (logLiveChange)
                         AppendConsoleLine(LocalizationManager.T("LocMsgLiveConfigUpdated", $"NV×{cnt}"));
@@ -1611,7 +1698,7 @@ public partial class MainWindow : Window
                     {
                         if (!_isEncoding || ct.IsCancellationRequested) return;
                         SetActiveEncodingStatus(
-                            LocalizationManager.T("LocMsgLocalRunningMulti", cnt, total),
+                            LocalizationManager.T("LocMsgLocalRunningMulti", cnt, totalNow),
                             LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel));
                     });
                 }
@@ -1640,12 +1727,13 @@ public partial class MainWindow : Window
                             if (curCnt == 1)
                             {
                                 var nodeLabel = LocalizationManager.T("LocMsgNodeLocal", _config.ProcessPriority);
-                                var idxShown = Math.Min(total, Volatile.Read(ref finished) + 1);
+                                var totalNow = Volatile.Read(ref total);
+                                var idxShown = Math.Min(totalNow, Volatile.Read(ref finished) + 1);
                                 _ = Dispatcher.BeginInvoke(() =>
                                 {
                                     if (_isEncoding && !ct.IsCancellationRequested)
                                         SetActiveEncodingStatus(
-                                            $"[{nodeLabel}] [{idxShown}/{total}] {item.FileName}",
+                                            $"[{nodeLabel}] [{idxShown}/{totalNow}] {item.FileName}",
                                             LocalizationManager.T("LocMsgLocalStatusBar", nodeLabel));
                                 });
                             }
@@ -1655,13 +1743,8 @@ public partial class MainWindow : Window
                             else if (success) Interlocked.Increment(ref ok);
                             else if (!ct.IsCancellationRequested) Interlocked.Increment(ref failed);
 
-                            var doneNow = Interlocked.Increment(ref finished);
-                            _ = Dispatcher.BeginInvoke(() =>
-                            {
-                                OverallProgressBar.Value = (double)doneNow / total * 100.0;
-                                OverallProgressText.Text = $"{doneNow} / {total}";
-                                UpdateQueueStats();
-                            });
+                            Interlocked.Increment(ref finished);
+                            RefreshOverallProgressUi();
                         }
                     }
                     finally
@@ -1674,7 +1757,7 @@ public partial class MainWindow : Window
                     }
                 }
 
-                void SyncLocalWorkers(bool isLiveUpdate)
+                void SyncLocalWorkers(bool isLiveUpdate, bool forceBannerRefresh = false)
                 {
                     if (isLiveUpdate)
                         ApplyLiveLocalPriorityIfChanged(logWhenChanged: true);
@@ -1685,7 +1768,8 @@ public partial class MainWindow : Window
                         var stop = runLoopClosing || ct.IsCancellationRequested || Volatile.Read(ref stoppedByDiskGuard) == 1;
                         if (stop)
                             return;
-                        var nextLocal = Math.Min(Math.Clamp(_config.LocalConcurrency, 1, 4), total);
+                        var totalNow = Volatile.Read(ref total);
+                        var nextLocal = Math.Min(Math.Clamp(_config.LocalConcurrency, 1, 4), totalNow);
                         if (nextLocal != desiredLocalWorkers)
                         {
                             desiredLocalWorkers = nextLocal;
@@ -1699,12 +1783,36 @@ public partial class MainWindow : Window
                                 workerTasks.Add(Task.Run(RunLocalPoolWorkerAsync));
                         }
                     }
-                    if (changed || !isLiveUpdate)
+                    if (changed || !isLiveUpdate || forceBannerRefresh)
                         UpdateLocalBanner(logLiveChange: isLiveUpdate && changed);
+                }
+
+                int EnqueueLocalItems(IReadOnlyList<QueueItem> newItems)
+                {
+                    int merged;
+                    int newTotal;
+                    lock (workerLock)
+                    {
+                        if (runLoopClosing || ct.IsCancellationRequested || Volatile.Read(ref stoppedByDiskGuard) == 1)
+                            return 0;
+
+                        foreach (var item in newItems)
+                            workQueue.Enqueue(item);
+                        merged = newItems.Count;
+                        if (merged <= 0)
+                            return 0;
+                        newTotal = Interlocked.Add(ref total, merged);
+                    }
+
+                    AppendConsoleLine(LocalizationManager.T("LocMsgLiveQueueMerged", merged, newTotal));
+                    RefreshOverallProgressUi();
+                    SyncLocalWorkers(isLiveUpdate: true, forceBannerRefresh: true);
+                    return merged;
                 }
 
                 SyncLocalWorkers(isLiveUpdate: false);
                 _onLiveRunConfigChanged = () => SyncLocalWorkers(isLiveUpdate: true);
+                _onLiveQueueItemsAdded = EnqueueLocalItems;
                 await AwaitAllDynamicWorkersAsync();
 
                 if (Volatile.Read(ref stoppedByDiskGuard) == 1)
@@ -1720,6 +1828,7 @@ public partial class MainWindow : Window
         {
             diskWatchCts.Cancel();
             try { await diskWatchTask; } catch { }
+            _onLiveQueueItemsAdded = null;
             _onLiveRunConfigChanged = null;
             SetEncodingUiState(false);
             _pauseCtrl = null;

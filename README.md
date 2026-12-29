@@ -22,6 +22,10 @@
 
 ## 核心特性
 
+- **运行途中动态并入新任务与底栏精简（v1.0.9 Windows）**：
+  - 运行途中拖入或添加新视频自动并入当前活动队列继续自动执行，无需等旧队列结束再手动点「开始」；实时刷新总进度条比例、`已完成 / 总数` 计数与底栏任务总数，并按并发上限自动唤醒空闲槽位（含原 0 匹配的远程节点）。
+  - 队列结束边界加锁原子切换，避免最后一条完成瞬间漏派发新任务。
+  - 底栏右下角移除 `NVEncC` 硬件胶囊，替换为 **「队列完成后」** 快捷下拉（关机 / 显示通知 / 什么也不操作，与设置页双向同步）；底栏左下角隐藏全部状态提示文本（含双机并行编码中、浅色模式等）。
 - **修复短队列双机卡死回归（v1.0.8 Windows）**：
   - 修复 `v1.0.7` 中当待转码任务数少于等于本机并发且开启远程节点（例如 `total=2, NV=4, Mac=4`）时，动态补槽 `while` 循环在 UI 主线程同步空退导致 `100%` 单核死循环与界面卡死的问题。
   - 全部 3 处动态补槽循环改为按剩余任务数一次性计算 `ComputeSpawnCount` + `for` 循环，并统一经 `Task.Run` 投递线程池执行，同时补齐取消/磁盘阈值守护及故障回流重唤醒。
@@ -62,12 +66,12 @@ flowchart LR
 
 ## 安装与使用
 
-前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（Windows `v1.0.8`；macOS / 飞牛 fnOS / Android 沿用 `v1.0.6`）：
+前往 [Releases](https://github.com/sumingwang233/FluxBrake/releases) 下载最新版本（Windows `v1.0.9`；macOS / 飞牛 fnOS / Android 沿用 `v1.0.6`）：
 
 | 发行包 | 适用平台与说明 |
 | :--- | :--- |
-| `FluxBrake-1.0.8-win-x64-Setup.exe` | Windows 10/11 安装版（自包含 .NET 10，支持自动覆盖升级） |
-| `FluxBrake-1.0.8-win-x64-Portable.zip` | Windows 10/11 便携版（解压即用，同目录保存 `config.json`） |
+| `FluxBrake-1.0.9-win-x64-Setup.exe` | Windows 10/11 安装版（自包含 .NET 10，支持自动覆盖升级） |
+| `FluxBrake-1.0.9-win-x64-Portable.zip` | Windows 10/11 便携版（解压即用，同目录保存 `config.json`） |
 | `FluxBrake-1.0.6-macos-arm64.dmg` | macOS Apple Silicon 原生 SwiftUI 客户端（VideoToolbox 硬编 + 监控 API） |
 | `FluxBrake-1.0.6-fnos-x86.fpk` | 飞牛 fnOS 原生应用包（内置静态 `ffmpeg`/`ffprobe` + 统一网关 UI + Worker API `19821`） |
 | `FluxBrake-1.0.6-android.apk` | 安卓实时监控管理端（Android 8.0+，支持连接 Windows / Mac / 飞牛节点） |

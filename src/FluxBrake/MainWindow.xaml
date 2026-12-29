@@ -1280,12 +1280,19 @@
         <Border Grid.Row="2" Panel.ZIndex="2" Background="{DynamicResource GlassSurfaceBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"
                 BorderThickness="0,1,0,0" Padding="16,7">
             <DockPanel>
-                <Button DockPanel.Dock="Right" x:Name="BtnEngineBadge" Style="{StaticResource EngineBadgeButton}"
-                        Click="BtnEngineBadge_Click" MaxWidth="520" VerticalAlignment="Center" Margin="12,0,0,0">
-                    <TextBlock x:Name="GpuBadgeText" Text="{DynamicResource LocBadgeDetecting}" FontSize="11.5"
-                               TextTrimming="CharacterEllipsis"/>
-                </Button>
-                <TextBlock x:Name="StatusBarText" Text="{DynamicResource LocStatusReady}" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <TextBlock Text="{DynamicResource LocWhenDoneBarLabel}" Style="{StaticResource MutedText}"
+                               FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="CmbWhenDoneBar" SelectedValuePath="Tag" Width="138"
+                              FontSize="12" Padding="8,4" MinHeight="26"
+                              VerticalAlignment="Center"
+                              SelectionChanged="CmbWhenDoneBar_SelectionChanged">
+                        <ComboBoxItem Content="{DynamicResource LocWhenDoneBarShutdown}" Tag="shutdown"/>
+                        <ComboBoxItem Content="{DynamicResource LocWhenDoneBarNotify}" Tag="notify"/>
+                        <ComboBoxItem Content="{DynamicResource LocWhenDoneBarNone}" Tag="none"/>
+                    </ComboBox>
+                </StackPanel>
+                <TextBlock x:Name="StatusBarText" Visibility="Collapsed" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
             </DockPanel>
         </Border>
     </Grid>

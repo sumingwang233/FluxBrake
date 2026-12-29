@@ -22,6 +22,10 @@
 
 ## Features
 
+- **Live Queue Merge & Streamlined Status Bar (v1.0.9 Windows)**:
+  - Dropping or adding videos while a queue is actively running now merges newly selected items into the active queue automatically, updates the progress bar ratio, `done / total` counter, and banner total live, and wakes idle local/remote worker slots (including previously zero-match remote nodes when new paths match).
+  - Atomic lock-guarded closing boundary prevents stranding items added right as the final job completes.
+  - Replaced the bottom-right `NVEncC` badge with a quick **When done** dropdown (`Shut down` / `Show notification` / `Do nothing`, synced two-way with Settings), and hid all bottom-left status bar text (dual-parallel status, theme notices, etc.).
 - **Fix Short-Queue Dual-Node UI Freeze Regression (v1.0.8 Windows)**:
   - Fixed the `v1.0.7` hang where having `total <= LocalConcurrency` with a remote node enabled (e.g. `total=2, NV=4, Mac=4`) caused `SyncClusterWorkers` to spin at 100% CPU on the UI thread when remote workers exited synchronously against an empty pool.
   - Replaced all 3 dynamic `while` spawn loops with bounded one-shot `ComputeSpawnCount` + `for` loops dispatched via `Task.Run`, added stop/disk-guard checks, and woke workers after failover requeues.
@@ -49,12 +53,12 @@
 
 ## Installation
 
-Download Windows `v1.0.8` (macOS / fnOS / Android remain at `v1.0.6`) from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
+Download Windows `v1.0.9` (macOS / fnOS / Android remain at `v1.0.6`) from [Releases](https://github.com/sumingwang233/FluxBrake/releases):
 
 | Package | Platform & Purpose |
 | :--- | :--- |
-| `FluxBrake-1.0.8-win-x64-Setup.exe` | Windows 10/11 installer (self-contained .NET 10, seamless upgrade) |
-| `FluxBrake-1.0.8-win-x64-Portable.zip` | Windows 10/11 portable edition (`config.json` beside `FluxBrake.exe`) |
+| `FluxBrake-1.0.9-win-x64-Setup.exe` | Windows 10/11 installer (self-contained .NET 10, seamless upgrade) |
+| `FluxBrake-1.0.9-win-x64-Portable.zip` | Windows 10/11 portable edition (`config.json` beside `FluxBrake.exe`) |
 | `FluxBrake-1.0.6-macos-arm64.dmg` | macOS Apple Silicon native SwiftUI client (VideoToolbox + Monitor API) |
 | `FluxBrake-1.0.6-fnos-x86.fpk` | fnOS NAS native package (bundled static `ffmpeg`/`ffprobe` + gateway UI + Worker API `:19821`) |
 | `FluxBrake-1.0.6-android.apk` | Android 8.0+ live queue monitor & controller (Windows / Mac / fnOS) |

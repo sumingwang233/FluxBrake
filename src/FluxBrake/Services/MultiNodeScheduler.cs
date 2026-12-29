@@ -147,6 +147,37 @@ public sealed class MultiNodeScheduler
             InsertSorted(_localOnlyPool, item);
     }
 
+    public int EnqueueRange(IEnumerable<QueueItem> items)
+    {
+        var list = items.ToList();
+        foreach (var item in list)
+        {
+            if (item.InputBytes <= 0 && !string.IsNullOrWhiteSpace(item.SourcePath))
+            {
+                try
+                {
+                    if (File.Exists(item.SourcePath))
+                        item.InputBytes = new FileInfo(item.SourcePath).Length;
+                }
+                catch { }
+            }
+        }
+
+        var added = 0;
+        lock (_lock)
+        {
+            foreach (var item in list)
+            {
+                if (_sharedPool.Any(x => ReferenceEquals(x, item)) ||
+                    _localOnlyPool.Any(x => ReferenceEquals(x, item)))
+                    continue;
+                InsertSorted(_sharedPool, item);
+                added++;
+            }
+        }
+        return added;
+    }
+
     private static long SizeKey(QueueItem it)
         => it.InputBytes > 0 ? it.InputBytes : long.MaxValue;
 

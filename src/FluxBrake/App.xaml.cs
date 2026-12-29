@@ -855,6 +855,37 @@ public partial class App : Application
         }
         Console.WriteLine("[TEST] MultiNodeScheduler ComputeSpawnCount & total<concurrency regression OK");
 
+        // Test live mid-run EnqueueRange (dedups same ref, preserves size ordering, wakes idle pool)
+        var liveAdd1 = new QueueItem { SourcePath = @"C:\dummy_live_1.mp4", InputBytes = 500, QueueOrder = 1 };
+        var liveAdd2 = new QueueItem { SourcePath = @"C:\dummy_live_2.mp4", InputBytes = 3000, QueueOrder = 2 };
+        var liveAdd3 = new QueueItem { SourcePath = @"C:\dummy_live_3.mp4", InputBytes = 1500, QueueOrder = 3 };
+        var liveSched = new MultiNodeScheduler([liveAdd1]);
+        if (!liveSched.TryTakeForLocal(out var liveTaken1) || !ReferenceEquals(liveTaken1, liveAdd1) || !liveSched.IsEmpty)
+        {
+            Console.WriteLine("[FAIL] Live merge test initial drain failed");
+            return 1;
+        }
+        var mergedCnt = liveSched.EnqueueRange([liveAdd2, liveAdd3, liveAdd2]);
+        if (mergedCnt != 2 || liveSched.RemainingSharedCount != 2 || liveSched.RemainingTotalCount != 2)
+        {
+            Console.WriteLine($"[FAIL] Live merge EnqueueRange expected 2 unique adds, got {mergedCnt}");
+            return 1;
+        }
+        if (!liveSched.TryTakeForLocal(out var liveBig) || !ReferenceEquals(liveBig, liveAdd2) ||
+            !liveSched.TryTakeForRemote(_ => true, out var liveSmall) || !ReferenceEquals(liveSmall, liveAdd3) ||
+            !liveSched.IsEmpty)
+        {
+            Console.WriteLine("[FAIL] Live merge ordering mismatch");
+            return 1;
+        }
+        LocalizationManager.ApplyLanguage("zh-CN");
+        if (!string.IsNullOrEmpty(LocalizationManager.T("LocMsgDualStatusBar")))
+        {
+            Console.WriteLine("[FAIL] LocMsgDualStatusBar must be empty");
+            return 1;
+        }
+        Console.WriteLine("[TEST] MultiNodeScheduler live EnqueueRange merge & status bar OK");
+
         // Test MonitorApiServer HTTP loopback lifecycle & auth
         var pauseCalled = false;
         using (var mSrv = new MonitorApiServer(
